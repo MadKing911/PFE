@@ -1,0 +1,5 @@
+flutter: screens, models
+api service: service
+routes fi west el app
+backend: models, service, routes, middleware, validators
+bd: config

@@ -1,0 +1,13 @@
+{
+  "name": "pfe-backend-root",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "start": "node PFE/server.js",
+    "install-deps": "cd PFE && npm install",
+    "postinstall": "cd PFE && npm install"
+  },
+  "engines": {
+    "node": ">=16"
+  }
+}

@@ -1,0 +1,45 @@
+sy:SPU40.obc[04-MAR-26  20:01:13
+@04-MAR-26  20:01:13 SN 923859560435920
+~DEVEL=0
+
+~
+
+(S 970,973
+~** Shorted Nails **
+970,973;
+
+
+ Nail: 970     Node: N17069124
+        RS6000.4 ( Q6036.6 TP6000.1
+        Q6036.5 )
+
+ Nail: 973     Node: N17069269
+        RS6000.2 ( Q6038.6 TP6029.1
+        Q6038.5 )
+
+
+
+~
+
+PS_OFF=(-1,1)V 
+PS_OPEN=(,)V 
+~ 
+04-MAR-26  20:01:16 
+ BOARD AC901437 FAILED
+
+ 
+04-MAR-26  20:01:16 
+Testeur: R_ICT_TSLH_F547 Operateur: 2190
+Mode: DEVELOP(grprog1)/TEST
+ Programme Indice  du 
+ Carte  AC901437 en DEFAUT.
+SER 923859560435920
+OPTIONS DE TEST: 00000100
+FAIL 3 POSITIONNE
+DERNIER LABEL EN DEFAUT : 
+
+~
+
+/04-MAR-26  20:01:16
+
+]04-MAR-26  20:01:16

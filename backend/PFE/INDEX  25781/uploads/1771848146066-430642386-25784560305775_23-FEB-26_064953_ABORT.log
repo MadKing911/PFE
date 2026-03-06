@@ -1,0 +1,68 @@
+
+C:\users\gr228x\boards\P301822.obc[23-FEB-26  06:49:04
+~
+C:\users\gr228x\boards\P301822.obc 23-FEB-26  06:49:05
+
+~
+
+~CIPI usine de TUNIS
+Testeur R_ICT_TSLH_F771 
+NUM ICA : 8 
+GENRAD TARGET IS TSLHSYS
+
+~
+
+~
+~
+
+~
+C:\users\gr228x\boards\P301822.obc 23-FEB-26  06:49:36
+
+C:\users\gr228x\boards\P301822.obc 23-FEB-26  06:49:36
+
+~
+
+~
+C:\users\gr228x\boards\P301822.obc 23-FEB-26  06:49:39
+
+C:\users\gr228x\boards\P301822.obc 23-FEB-26  06:49:39
+
+~
+
+@23-FEB-26  06:49:53 SN 25784560305775
+~DEVEL=0
+
+~
+
+~
+** NAILS NOT MAKING CONTACT **
+
+
+(219,399)
+
+
+~
+
+(F 219,399
+
+~  Nail         (Component.Pin)
+
+
+ 219  Node: N18819964
+      (R12083.2)  (PT12018.1)  (Q12015.G)
+      (R12063.1) 
+
+ 399  Node: P5V_OUT_2
+      (CN2001.14)  (C2021.1)  (C7003.1)
+      (C7013.1)  (D7001.2)  (Q7006.S)
+      (Q7007.S)  (R7010.2)  (R7016.1)
+      (R7017.1)  (U7003.4) 
+
+
+NO CONTACT TO SENSE NODES
+
+~
+
+?23-FEB-26  06:50:00
+
+]20-FEB-26  22:06:45

@@ -1,0 +1,167 @@
+const express = require('express');
+const fs = require('fs');
+const path = require('path');
+const multer = require('multer');
+
+const {
+  upload,
+  MAX_FILE_SIZE_BYTES,
+  MAX_FILES_PER_REQUEST
+} = require('../middleware/upload');
+const { sanitizeFileName, cleanupUploadedFiles } = require('../utils/filesUtils');
+const { REF_DIR, ensureRefDir } = require('../services/referenceService');
+const {
+  addReferenceFilesToDatabase,
+  getReferenceImportStats,
+  mapPrismaError
+} = require('../services/refDatabaseService');
+
+const router = express.Router();
+
+function saveFilesToReferenceFolder(files) {
+  ensureRefDir();
+  const saved = [];
+
+  for (const file of files || []) {
+    const safeName = sanitizeFileName(file.originalname);
+    if (!safeName) continue;
+    fs.copyFileSync(file.path, path.join(REF_DIR, safeName));
+    saved.push(safeName);
+  }
+
+  return saved;
+}
+
+function mapMulterError(err) {
+  if (!(err instanceof multer.MulterError)) return null;
+  if (err.code === 'LIMIT_FILE_COUNT') {
+    return `Too many files in one request. Maximum allowed per request is ${MAX_FILES_PER_REQUEST}.`;
+  }
+  if (err.code === 'LIMIT_FILE_SIZE') {
+    return `A file exceeds the max allowed size of ${Math.floor(MAX_FILE_SIZE_BYTES / (1024 * 1024))} MB.`;
+  }
+  return err.message;
+}
+
+function countReferenceFilesInFilesystem() {
+  ensureRefDir();
+  return fs.readdirSync(REF_DIR, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && /\.(log|txt|csv)$/i.test(entry.name))
+    .length;
+}
+
+router.get('/stats', async (req, res) => {
+  try {
+    const { importedFiles } = await getReferenceImportStats();
+    return res.status(200).json({
+      source: 'database',
+      importedFiles,
+      fallbackToFilesystem: false
+    });
+  } catch (e) {
+    console.error('REF stats error:', e);
+    const mapped = mapPrismaError(e);
+    if (mapped) {
+      try {
+        return res.status(200).json({
+          source: 'filesystem',
+          importedFiles: countReferenceFilesInFilesystem(),
+          fallbackToFilesystem: true,
+          databaseError: mapped
+        });
+      } catch (fallbackError) {
+        console.error('REF stats filesystem fallback error:', fallbackError);
+        return res.status(500).json({ error: `${mapped} Filesystem fallback also failed.` });
+      }
+    }
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+router.post('/upload', (req, res, next) => {
+  upload.array('refFiles')(req, res, (err) => {
+    if (!err) return next();
+    const mappedMulterError = mapMulterError(err);
+    if (mappedMulterError) return res.status(400).json({ error: mappedMulterError });
+    if (err.message === 'Unexpected end of form') {
+      return res.status(400).json({ error: 'Incomplete multipart upload. Ensure full form data is sent.' });
+    }
+    return next(err);
+  });
+}, (req, res) => {
+  try {
+    if (!req.files?.length) return res.status(400).json({ error: 'No reference files uploaded' });
+
+    const saved = saveFilesToReferenceFolder(req.files);
+
+    return res.status(200).json({
+      message: 'Reference files uploaded successfully',
+      savedCount: saved.length,
+      savedFiles: saved
+    });
+  } catch (e) {
+    console.error('REF upload error:', e);
+    return res.status(500).json({ error: 'Internal server error' });
+  } finally {
+    cleanupUploadedFiles(req.files || []);
+  }
+});
+
+router.post('/add-to-db', (req, res, next) => {
+  upload.array('refFiles')(req, res, (err) => {
+    if (!err) return next();
+    const mappedMulterError = mapMulterError(err);
+    if (mappedMulterError) return res.status(400).json({ error: mappedMulterError });
+    if (err.message === 'Unexpected end of form') {
+      return res.status(400).json({ error: 'Incomplete multipart upload. Ensure full form data is sent.' });
+    }
+    return next(err);
+  });
+}, async (req, res) => {
+  try {
+    if (!req.files?.length) return res.status(400).json({ error: 'No reference files uploaded' });
+
+    const { insertedRecords, updatedRecords, skippedFiles } = await addReferenceFilesToDatabase(req.files);
+
+    return res.status(200).json({
+      message: 'Reference files added to database successfully',
+      insertedCount: insertedRecords.length,
+      insertedRecords,
+      updatedCount: updatedRecords.length,
+      updatedRecords,
+      skippedCount: skippedFiles.length,
+      skippedFiles
+    });
+  } catch (e) {
+    console.error('REF database insert error:', e);
+    const mapped = mapPrismaError(e);
+    if (mapped) {
+      try {
+        const saved = saveFilesToReferenceFolder(req.files || []);
+        return res.status(200).json({
+          message: `Database unavailable. Saved reference files to filesystem instead.`,
+          databaseError: mapped,
+          fallbackToFilesystem: true,
+          insertedCount: 0,
+          insertedRecords: [],
+          updatedCount: 0,
+          updatedRecords: [],
+          skippedCount: 0,
+          skippedFiles: [],
+          savedCount: saved.length,
+          savedFiles: saved
+        });
+      } catch (fallbackError) {
+        console.error('REF filesystem fallback error:', fallbackError);
+        return res.status(500).json({
+          error: `${mapped} Filesystem fallback also failed.`
+        });
+      }
+    }
+    return res.status(500).json({ error: 'Internal server error' });
+  } finally {
+    cleanupUploadedFiles(req.files || []);
+  }
+});
+
+module.exports = router;

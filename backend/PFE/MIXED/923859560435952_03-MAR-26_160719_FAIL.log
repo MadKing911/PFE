@@ -1,0 +1,68 @@
+sy:SPU40.obc[03-MAR-26  16:07:19
+@03-MAR-26  16:07:19 SN 923859560435952
+~DEVEL=0
+
+~
+
+~
+** NAILS NOT MAKING CONTACT **
+
+
+(92)
+
+
+~
+
+(F 92
+
+~
+  92  VCC_VBATD            [04-A37] U15000.1
+
+
+NO CONTACT TO SOURCE NODES
+
+~
+
+~** OPEN PIN GROUPS **
+
+(92) (877) 
+  Nail         (Component.Pin)
+
+
+  92  Node: VCC_VBATD
+      (C15001.1)  (C15005.1)  (C15010.1)
+      (C15034.1)  (C2098.1)  (C2222.1)
+      (CN2001.B3)  (CN2001.B4)  (D2014.2)
+      (Q15001.4)  (Q15002.4)  (R15011.1)++ 
+
+ 877  Node: VCC_VBATD
+      (C15001.1)  (C15005.1)  (C15010.1)
+      (C15034.1)  (C2098.1)  (C2222.1)
+      (CN2001.B3)  (CN2001.B4)  (D2014.2)
+      (Q15001.4)  (Q15002.4)  (R15011.1)++ 
+
+
+
+~
+
+(O 92,877,
+~ 
+03-MAR-26  16:07:21 
+ BOARD AC901437 FAILED
+
+ 
+03-MAR-26  16:07:21 
+Testeur: R_ICT_TSLH_F547 Operateur: 2201
+Mode: DEVELOP(grprog1)/TEST
+ Programme Indice  du 
+ Carte  AC901437 en DEFAUT.
+SER 923859560435952
+OPTIONS DE TEST: 00000100
+FAIL 1 POSITIONNE
+DERNIER LABEL EN DEFAUT : 
+
+~
+
+/03-MAR-26  16:07:21
+
+]03-MAR-26  16:07:21

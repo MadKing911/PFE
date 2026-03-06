@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Anomaly Filter</title>
+    <style>
+      :root {
+        --bg: #0b1220;
+        --panel: #121a2a;
+        --panel-2: #0e1624;
+        --text: #e5e7eb;
+        --muted: #9ca3af;
+        --accent: #22c55e;
+        --danger: #ef4444;
+        --border: #243244;
+        --chip: #1b2638;
+        --chip-active: #2563eb;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+        background: radial-gradient(1200px 600px at 15% 10%, #1b2a44 0%, #0b1220 55%, #070b14 100%);
+        color: var(--text);
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        padding: 20px;
+      }
+      .app {
+        width: min(1100px, 100%);
+        background: linear-gradient(180deg, var(--panel) 0%, var(--panel-2) 100%);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        padding: 22px;
+      }
+      h1 { margin: 0; font-size: 24px; }
+      h2 { margin: 0; font-size: 18px; }
+      .muted { color: var(--muted); font-size: 13px; }
+      .section {
+        margin-top: 16px;
+        padding: 14px;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: #0c1422;
+      }
+      label { display: block; margin-bottom: 8px; color: var(--muted); }
+      input[type="file"] {
+        width: 100%;
+        padding: 10px;
+        background: #0a1321;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        color: var(--text);
+      }
+      .row {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+        margin-top: 12px;
+      }
+      button {
+        border: 0;
+        border-radius: 8px;
+        padding: 10px 14px;
+        cursor: pointer;
+        font-weight: 600;
+      }
+      .primary { background: var(--accent); color: #05140b; }
+      .secondary { background: #1f2937; color: var(--text); }
+      .chip {
+        background: var(--chip);
+        color: var(--text);
+        border: 1px solid var(--border);
+        padding: 8px 12px;
+      }
+      .chip.active {
+        background: var(--chip-active);
+        border-color: #3b82f6;
+      }
+      .status-ok { color: var(--accent); }
+      .status-err { color: var(--danger); }
+      .pill {
+        display: inline-block;
+        padding: 4px 8px;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        font-size: 12px;
+        margin-right: 6px;
+        margin-top: 8px;
+      }
+      pre {
+        margin: 0;
+        margin-top: 12px;
+        background: #0a0f1b;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 12px;
+        white-space: pre-wrap;
+        max-height: 420px;
+        overflow: auto;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app">
+      <h1>Batch Anomaly Filter</h1>
+      <div class="muted">Upload files, then filter anomaly lines by family and exact index code.</div>
+
+      <div class="section">
+        <form id="refForm">
+          <label for="refInput">Upload REF files (separate)</label>
+          <input id="refInput" name="refFiles" type="file" multiple />
+          <div class="row">
+            <button class="secondary" type="submit">Upload REF Files</button>
+            <button class="primary" type="button" id="addRefToDbBtn">Add REF Files To Database</button>
+          </div>
+        </form>
+        <p id="refStatus" class="muted">No REF upload yet.</p>
+      </div>
+
+      <div class="section">
+        <form id="batchForm">
+          <label for="fileInput">Select files</label>
+          <input id="fileInput" name="files" type="file" multiple required />
+          <div class="row">
+            <button class="primary" type="submit">Analyze Batch</button>
+            <button class="secondary" type="button" id="clearBtn">Clear</button>
+          </div>
+        </form>
+        <p id="status" class="muted">Idle</p>
+        <div id="summary"></div>
+      </div>
+
+      <div class="section">
+        <h2>Index Codes</h2>
+        <div class="row" id="familyButtons"></div>
+      </div>
+
+      <div class="section">
+        <h2>COMPOSANT FAIL</h2>
+        <div class="row" id="codeButtons"></div>
+      </div>
+
+      <div class="section">
+        <h2>Anomaly Lines</h2>
+        <pre id="anomalyResult">[]</pre>
+      </div>
+
+      <div class="section">
+        <h2>Reference Mismatches</h2>
+        <pre id="refResult">[]</pre>
+      </div>
+    </div>
+
+    <script>
+      const batchForm = document.getElementById('batchForm');
+      const refForm = document.getElementById('refForm');
+      const refInput = document.getElementById('refInput');
+      const addRefToDbBtn = document.getElementById('addRefToDbBtn');
+      const refStatusEl = document.getElementById('refStatus');
+      const fileInput = document.getElementById('fileInput');
+      const clearBtn = document.getElementById('clearBtn');
+      const statusEl = document.getElementById('status');
+      const summaryEl = document.getElementById('summary');
+      const anomalyResultEl = document.getElementById('anomalyResult');
+      const refResultEl = document.getElementById('refResult');
+      const familyButtonsEl = document.getElementById('familyButtons');
+      const codeButtonsEl = document.getElementById('codeButtons');
+
+      let parsedRows = [];
+      let refDiffRows = [];
+      let codeStatsByFamily = {};
+      let familyFileStats = {};
+      let refMismatchMapByFamily = {};
+      let selectedFamily = null;
+      let selectedCode = null;
+
+      function parseCodeFromLine(lineText) {
+        const line = lineText.replace(/^line\s+\d+\s*:\s*/i, '');
+        const m = line.match(/^([A-Za-z][A-Za-z0-9_-]*)\s*[=<>]/);
+        return m ? m[1] : null;
+      }
+
+      function getFamilyFromFileName(fileName) {
+        const m = String(fileName || '').match(/^(\d{5})/);
+        return m ? m[1] : 'OTHER';
+      }
+
+      function resetSelections() {
+        selectedFamily = null;
+        selectedCode = null;
+      }
+
+      function makeChip(text) {
+        const span = document.createElement('span');
+        span.className = 'pill';
+        span.textContent = text;
+        return span;
+      }
+
+      function renderSummary(totalFiles, anomalousFileCount) {
+        summaryEl.innerHTML = '';
+        summaryEl.appendChild(makeChip(`Uploaded files: ${totalFiles}`));
+        summaryEl.appendChild(makeChip(`Files with anomalies: ${anomalousFileCount}`));
+        summaryEl.appendChild(makeChip(`Detected anomaly lines: ${parsedRows.length}`));
+        const refCount = refDiffRows.length;
+        summaryEl.appendChild(makeChip(`REF min/max mismatches: ${refCount}`));
+      }
+
+      function buildButton(label, isActive, onClick) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `chip${isActive ? ' active' : ''}`;
+        btn.textContent = label;
+        btn.addEventListener('click', onClick);
+        return btn;
+      }
+
+      function uniqueSorted(values) {
+        return [...new Set(values)].sort((a, b) => a.localeCompare(b));
+      }
+
+      function renderFamilies() {
+        familyButtonsEl.innerHTML = '';
+        codeButtonsEl.innerHTML = '';
+
+        const families = uniqueSorted([
+          ...Object.keys(codeStatsByFamily || {}),
+          ...parsedRows.map((r) => r.family),
+          ...refDiffRows.map((r) => r.family)
+        ]);
+        families.forEach((family) => {
+          const fileStats = familyFileStats[family] || { failedFiles: 0, totalFiles: 0 };
+          const label = `${family} (${fileStats.failedFiles}/${fileStats.totalFiles})`;
+          familyButtonsEl.appendChild(buildButton(
+            label,
+            selectedFamily === family,
+            () => {
+              selectedFamily = family;
+              selectedCode = null;
+              renderFamilies();
+              renderCodes();
+              renderFilteredResult();
+            }
+          ));
+        });
+      }
+
+      function renderCodes() {
+        codeButtonsEl.innerHTML = '';
+        if (!selectedFamily) return;
+
+        const statMap = codeStatsByFamily[selectedFamily] || {};
+        const codesFromStats = Object.keys(statMap);
+        const codesFromRows = parsedRows
+          .filter((r) => r.family === selectedFamily)
+          .map((r) => r.code);
+        const codesFromRefDiffs = refDiffRows
+          .filter((r) => r.family === selectedFamily)
+          .map((r) => r.code);
+        const allCodes = uniqueSorted([
+          ...codesFromStats,
+          ...codesFromRows,
+          ...codesFromRefDiffs
+        ]);
+        const codes = allCodes.filter((code) => {
+          const stats = statMap[code] || { failed: 0, total: 0 };
+          const hasRefMismatch =
+            (refMismatchMapByFamily[selectedFamily] || {})[code] &&
+            (refMismatchMapByFamily[selectedFamily][code] || []).length > 0;
+          return stats.failed > 0 || hasRefMismatch;
+        });
+
+        if (codes.length === 0) {
+          codeButtonsEl.textContent = 'No failed components for this family.';
+          return;
+        }
+
+        codes.forEach((code) => {
+          const stats = statMap[code] || { failed: 0, total: 0 };
+          const label = `${code}`;
+          codeButtonsEl.appendChild(buildButton(
+            label,
+            selectedCode === code,
+            () => {
+              selectedCode = code;
+              renderCodes();
+              renderFilteredResult();
+            }
+          ));
+        });
+      }
+
+      function renderFilteredResult() {
+        if (!selectedFamily) {
+          anomalyResultEl.textContent = 'Select family and index code.';
+          refResultEl.textContent = 'Select family.';
+          return;
+        }
+
+        const familyRefMap = (refMismatchMapByFamily || {})[selectedFamily] || {};
+        if (selectedCode) {
+          const filteredRefDiffs = familyRefMap[selectedCode] || [];
+          refResultEl.textContent = JSON.stringify(filteredRefDiffs, null, 2);
+        } else {
+          const allFamilyRefDiffs = [];
+          Object.keys(familyRefMap).forEach((code) => {
+            (familyRefMap[code] || []).forEach((item) => {
+              allFamilyRefDiffs.push({ code, ...item });
+            });
+          });
+          refResultEl.textContent = JSON.stringify(allFamilyRefDiffs, null, 2);
+        }
+
+        if (!selectedCode) {
+          anomalyResultEl.textContent = 'Select an index code to view anomaly lines.';
+          return;
+        }
+
+        const filtered = parsedRows.filter(
+          (r) =>
+            r.family === selectedFamily &&
+            r.code === selectedCode
+        );
+
+        anomalyResultEl.textContent = JSON.stringify(
+          filtered.map((r) => `${r.fileName} -> ${r.line}`),
+          null,
+          2
+        );
+      }
+
+      function extractRows(data) {
+        const rows = [];
+        (data.anomalousFiles || []).forEach((file) => {
+          (file.anomalies || []).forEach((lineText) => {
+            const code = parseCodeFromLine(lineText);
+            if (!code) return;
+            rows.push({
+              fileName: file.fileName,
+              line: lineText,
+              code,
+              family: getFamilyFromFileName(file.fileName)
+            });
+          });
+        });
+        return rows;
+      }
+
+      function extractRefDiffRows(data) {
+        const rows = [];
+        (data.filesWithRefDifferences || []).forEach((file) => {
+          (file.refMinMaxDifferences || []).forEach((diff) => {
+            rows.push({
+              fileName: file.fileName,
+              family: file.family || getFamilyFromFileName(file.fileName),
+              code: diff.code,
+              message: diff.message
+            });
+          });
+        });
+        return rows;
+      }
+
+      refForm.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        refStatusEl.textContent = 'Uploading REF files...';
+        refStatusEl.className = '';
+
+        const formData = new FormData();
+        const files = Array.from(refInput.files || []);
+        files.forEach((f) => formData.append('refFiles', f, f.name));
+
+        if (files.length === 0) {
+          refStatusEl.textContent = 'Select REF files first.';
+          refStatusEl.className = 'status-err';
+          return;
+        }
+
+        try {
+          const response = await fetch('/api/ref/upload', {
+            method: 'POST',
+            body: formData
+          });
+          const data = await response.json();
+          if (!response.ok) {
+            refStatusEl.textContent = data.error || 'REF upload failed.';
+            refStatusEl.className = 'status-err';
+            return;
+          }
+          refStatusEl.textContent = `REF upload done: ${data.savedCount} file(s) saved.`;
+          refStatusEl.className = 'status-ok';
+        } catch (error) {
+          refStatusEl.textContent = 'REF upload failed: ' + (error.message || String(error));
+          refStatusEl.className = 'status-err';
+        }
+      });
+
+      addRefToDbBtn.addEventListener('click', async () => {
+        refStatusEl.textContent = 'Adding REF files to database...';
+        refStatusEl.className = '';
+
+        const formData = new FormData();
+        const files = Array.from(refInput.files || []);
+        files.forEach((f) => formData.append('refFiles', f, f.name));
+
+        if (files.length === 0) {
+          refStatusEl.textContent = 'Select REF files first.';
+          refStatusEl.className = 'status-err';
+          return;
+        }
+
+        try {
+          const response = await fetch('/api/ref/add-to-db', {
+            method: 'POST',
+            body: formData
+          });
+          const data = await response.json();
+          if (!response.ok) {
+            refStatusEl.textContent = data.error || 'Database insert failed.';
+            refStatusEl.className = 'status-err';
+            return;
+          }
+
+          const insertedCount = Number(data.insertedCount || 0);
+          const skippedCount = Number(data.skippedCount || 0);
+          refStatusEl.textContent = `Database insert done: ${insertedCount} file(s) inserted, ${skippedCount} skipped.`;
+          refStatusEl.className = 'status-ok';
+        } catch (error) {
+          refStatusEl.textContent = 'Database insert failed: ' + (error.message || String(error));
+          refStatusEl.className = 'status-err';
+        }
+      });
+
+      batchForm.addEventListener('submit', async (event) => {
+        event.preventDefault();
+
+        statusEl.textContent = 'Analyzing...';
+        statusEl.className = '';
+        anomalyResultEl.textContent = '[]';
+        refResultEl.textContent = '[]';
+        summaryEl.innerHTML = '';
+        parsedRows = [];
+        refDiffRows = [];
+        codeStatsByFamily = {};
+        familyFileStats = {};
+        refMismatchMapByFamily = {};
+        resetSelections();
+        familyButtonsEl.innerHTML = '';
+        codeButtonsEl.innerHTML = '';
+
+        const formData = new FormData(batchForm);
+
+        try {
+          const response = await fetch('/api/files/filter-batch', {
+            method: 'POST',
+            body: formData
+          });
+
+          const data = await response.json();
+          if (!response.ok) {
+            statusEl.textContent = data.error || 'Request failed.';
+            statusEl.className = 'status-err';
+            anomalyResultEl.textContent = JSON.stringify(data, null, 2);
+            return;
+          }
+
+          parsedRows = extractRows(data);
+          refDiffRows = extractRefDiffRows(data);
+          codeStatsByFamily = data.codeStatsByFamily || {};
+          familyFileStats = data.familyFileStats || {};
+          refMismatchMapByFamily = data.refMismatchMapByFamily || {};
+          renderSummary(data.totalFiles || 0, data.anomalousFileCount || 0);
+          renderFamilies();
+          renderFilteredResult();
+
+          statusEl.textContent = 'Done. Click family > code to view matching errors.';
+          statusEl.className = 'status-ok';
+        } catch (error) {
+          statusEl.textContent = 'Request failed: ' + (error.message || String(error));
+          statusEl.className = 'status-err';
+          anomalyResultEl.textContent = '[]';
+          refResultEl.textContent = '[]';
+        }
+      });
+
+      clearBtn.addEventListener('click', () => {
+        fileInput.value = '';
+        statusEl.textContent = 'Idle';
+        statusEl.className = 'muted';
+        summaryEl.innerHTML = '';
+        anomalyResultEl.textContent = '[]';
+        refResultEl.textContent = '[]';
+        parsedRows = [];
+        refDiffRows = [];
+        codeStatsByFamily = {};
+        familyFileStats = {};
+        refMismatchMapByFamily = {};
+        resetSelections();
+        familyButtonsEl.innerHTML = '';
+        codeButtonsEl.innerHTML = '';
+      });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,36 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model importedFile {
+  id                Int      @id @default(autoincrement())
+  original_filename String
+  unique_code       String
+  file_path         String
+  file_size         Int
+  createdAt         DateTime @default(now())
+}
+
+model TestRecord {
+  id           Int      @id @default(autoincrement())
+  tester       String?
+  operator     Int?
+  mode         String?
+  programName  String?
+  sn           String
+  testType     String   @default("ICT")
+  fileName     String
+  family       String   @unique
+  status       String?
+  rawContent   String?
+  dateCreation DateTime @default(now())
+  testSteps    Json     @db.JsonB
+
+  @@index([sn])
+  @@index([fileName])
+}

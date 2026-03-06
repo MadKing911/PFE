@@ -1,0 +1,70 @@
+sy:SPU40.obc[03-MAR-26  10:50:56
+@03-MAR-26  10:50:56 SN 921415560184617
+~DEVEL=0
+
+~
+
+~** OPEN PIN GROUPS **
+
+(17) (1008) 
+  Nail         (Component.Pin)
+
+
+  17  Node: GND
+      (C10001.2)  (C10003.1)  (C10005.2)
+      (C10006.1)  (C10007.1)  (C10010.2)
+      (C10011.2)  (C10012.1)  (C10013.1)
+      (C10014.2)  (C10015.2)  (C10016.2)++ 
+
+1008  Node: GND
+      (C10001.2)  (C10003.1)  (C10005.2)
+      (C10006.1)  (C10007.1)  (C10010.2)
+      (C10011.2)  (C10012.1)  (C10013.1)
+      (C10014.2)  (C10015.2)  (C10016.2)++ 
+
+
+
+~
+
+(O 17,1008,
+(S 722,738,754
+~** Shorted Nails **
+722,738,754;
+
+
+ Nail: 722     Node: N17892893
+        ( TP16080.1 U16000.9 R16005.1 )
+
+ Nail: 738     Node: N18043803
+        ( TP14065.1 U14000.6 R14119.1 )
+
+ Nail: 754     Node: N17503376
+        ( TP15071.1 U15000.9 R15007.1 )
+
+
+
+~
+
+PS_OFF=(-1,1)V 
+PS_OPEN=(,)V 
+~ 
+03-MAR-26  10:51:00 
+ BOARD AC901096 FAILED
+
+ 
+03-MAR-26  10:51:00 
+Testeur: R_ICT_TSLH_F547 Operateur: 2124
+Mode: DEVELOP(grprog1)/TEST
+ Programme Indice  du 
+ Carte  AC901096 en DEFAUT.
+SER 921415560184617
+OPTIONS DE TEST: 00000100
+FAIL 1 POSITIONNE
+FAIL 3 POSITIONNE
+DERNIER LABEL EN DEFAUT : 
+
+~
+
+/03-MAR-26  10:51:00
+
+]03-MAR-26  10:51:00

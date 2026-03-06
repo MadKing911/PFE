@@ -1,0 +1,31 @@
+# OS/editor noise
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Node package artifacts
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Temporary files
+*.tmp
+*.temp
+
+# Flutter generated/build output
+flutter_front/.dart_tool/
+flutter_front/.flutter-plugins
+flutter_front/.flutter-plugins-dependencies
+flutter_front/build/
+flutter_front/windows/flutter/ephemeral/
+
+# Backend temporary upload folder
+backend/PFE/.tmp_uploads/

@@ -1,0 +1,51 @@
+sy:P301942.obc[10-FEB-26  06:29:59
+@10-FEB-26  06:29:59 SN 23199560248070
+~DEVEL=0
+
+~
+
+(S 63
+~** Short Test source voltage not achieved on Nails **
+63;
+
+
+ Nail: 63      Node: VCC_VBATD1_RP
+        ( C10001.1 C10007.1 C10015.1
+        C10020.1 C10021.1 C10022.1
+        C5034.2 C5035.1 Q10000.4
+        Q5005.D1 Q5005.D2 Q5005.D3 ++ )
+
+
+
+** Short Test source voltage not achieved  **
+
+
+
+~
+
+PS_OFF=(,)V 
+PS_OPEN=(,)V 
+~ 
+10-FEB-26  06:30:00 
+ BOARD SPU28 (AC901057) FAILED
+
+
+
+
+ 
+10-FEB-26  06:30:00 
+Testeur: R_ICT_TSLH_F815 Operateur: 1914
+Mode: DEVELOPPEMENT(grprog1)/TEST
+ Programme Indice  du 
+ Carte SPU28 AC901057 en DEFAUT.
+SER 23199560248070
+OPTIONS DE TEST: 00000100
+FAIL 3 POSITIONNE
+FAIL 4 POSITIONNE
+DERNIER LABEL EN DEFAUT : 
+
+~
+
+/10-FEB-26  06:30:01
+
+]10-FEB-26  06:30:01

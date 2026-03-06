@@ -1,0 +1,47 @@
+sy:SPU40.obc[03-MAR-26  11:05:32
+@03-MAR-26  11:05:32 SN 921415560184617
+~DEVEL=0
+
+~
+
+~** OPEN PIN GROUPS **
+
+(359) (926) 
+  Nail         (Component.Pin)
+
+
+ 359  Node: VCC_3V30_PERM
+      (C12036.1)  (CN12000.8)  (DP12007.1)
+      (R12026.2)  (R4020.2)  (R8116.2)
+      (R8129.2)  (U12003.9) 
+
+ 926  Node: VCC_3V30_PERM
+      (C12036.1)  (CN12000.8)  (DP12007.1)
+      (R12026.2)  (R4020.2)  (R8116.2)
+      (R8129.2)  (U12003.9) 
+
+
+
+~
+
+(O 359,926,
+~ 
+03-MAR-26  11:05:34 
+ BOARD AC901096 FAILED
+
+ 
+03-MAR-26  11:05:34 
+Testeur: R_ICT_TSLH_F547 Operateur: 2124
+Mode: DEVELOP(grprog1)/TEST
+ Programme Indice  du 
+ Carte  AC901096 en DEFAUT.
+SER 921415560184617
+OPTIONS DE TEST: 00000100
+FAIL 1 POSITIONNE
+DERNIER LABEL EN DEFAUT : 
+
+~
+
+/03-MAR-26  11:05:34
+
+]03-MAR-26  11:05:34

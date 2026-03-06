@@ -1,0 +1,40 @@
+name: anomaly_filter
+description: Flutter app for anomaly detection and file analysis with backend integration
+
+publish_to: 'none'
+
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # Material Design icons
+  cupertino_icons: ^1.0.8
+
+  # HTTP client for API calls
+  http: ^1.1.0
+
+  # State management (simple and beginner-friendly)
+  provider: ^6.0.0
+
+  # File picker for selecting files
+  file_picker: ^10.3.10
+
+  # For JSON serialization (if needed)
+  json_annotation: ^4.8.0
+
+  # Line charts for component trend visualization
+  fl_chart: ^0.68.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
