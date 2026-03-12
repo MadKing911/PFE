@@ -22,6 +22,7 @@ class ApiService {
   // chunks are split recursively until accepted.
   static const int analysisBatchSize = 50;
   static const int referenceBatchSize = 50;
+  static const int testLogBatchSize = 50;
 
   /// Upload and analyze files in adaptive batches.
   ///
@@ -74,6 +75,38 @@ class ApiService {
       throw Exception('Network error: $e');
     } catch (e) {
       throw Exception('Error analyzing files: $e');
+    }
+  }
+
+  /// Analyze already-imported test logs directly from database.
+  static Future<Map<String, dynamic>> analyzeImportedTestLogs({
+    int? limit,
+  }) async {
+    try {
+      final suffix = (limit != null && limit > 0) ? '?limit=$limit' : '';
+      final response = await http
+          .post(Uri.parse('$baseUrl/api/files/analyze-imported$suffix'))
+          .timeout(timeout);
+      final responseBody = response.body;
+
+      if (response.statusCode == 200) {
+        final decoded = json.decode(responseBody);
+        if (decoded is Map<String, dynamic>) return decoded;
+        if (decoded is Map) return Map<String, dynamic>.from(decoded);
+        throw Exception('Unexpected server response format.');
+      }
+
+      final errorMessage = _extractErrorMessage(responseBody) ??
+          'Request failed with status ${response.statusCode}.';
+      throw _ApiRequestException(response.statusCode, errorMessage);
+    } on TimeoutException {
+      throw Exception('Request timeout: server took too long to respond.');
+    } on http.ClientException catch (e) {
+      throw Exception('Network error: $e');
+    } on _ApiRequestException catch (e) {
+      throw Exception(e.message);
+    } catch (e) {
+      throw Exception('Error analyzing imported test logs: $e');
     }
   }
 
@@ -135,6 +168,89 @@ class ApiService {
     }
   }
 
+  /// Verify reference-upload password against active users in database.
+  static Future<Map<String, dynamic>> verifyReferencePassword(
+      String password) async {
+    final normalizedPassword = password.trim();
+    if (normalizedPassword.isEmpty) {
+      throw Exception('Password is required.');
+    }
+
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl/api/ref/verify-password'),
+            headers: {'Content-Type': 'application/json'},
+            body: json.encode({'password': normalizedPassword}),
+          )
+          .timeout(timeout);
+      final responseBody = response.body;
+
+      if (response.statusCode == 200) {
+        final decoded = json.decode(responseBody);
+        if (decoded is Map<String, dynamic>) return decoded;
+        if (decoded is Map) return Map<String, dynamic>.from(decoded);
+        throw Exception('Unexpected server response format.');
+      }
+
+      final errorMessage = _extractErrorMessage(responseBody) ??
+          'Request failed with status ${response.statusCode}.';
+      throw _ApiRequestException(response.statusCode, errorMessage);
+    } on TimeoutException {
+      throw Exception('Request timeout: server took too long to respond.');
+    } on http.ClientException catch (e) {
+      throw Exception('Network error: $e');
+    } on _ApiRequestException catch (e) {
+      throw Exception(e.message);
+    } catch (e) {
+      throw Exception('Error verifying password: $e');
+    }
+  }
+
+  /// Upload test log files in adaptive batches to the TestLog table.
+  ///
+  /// Backend deduplicates by (code + date). If same pair already exists,
+  /// that file is skipped and reported in `skippedFiles`.
+  static Future<Map<String, dynamic>> uploadTestLogFiles(
+    List<PlatformFile> files, {
+    void Function(int currentBatch, int totalBatches)? onBatchProgress,
+  }) async {
+    final readableFiles = _readableFiles(files);
+    if (readableFiles.isEmpty) {
+      throw Exception(
+          'No readable test files were selected. Please reselect your files.');
+    }
+
+    try {
+      final merged = <String, dynamic>{
+        'message': 'Log files added to database successfully',
+        'insertedCount': 0,
+        'insertedRecords': <dynamic>[],
+        'skippedCount': 0,
+        'skippedFiles': <dynamic>[],
+      };
+
+      final chunks = _chunkFiles(readableFiles, testLogBatchSize);
+
+      for (var i = 0; i < chunks.length; i++) {
+        final chunk = chunks[i];
+        onBatchProgress?.call(i + 1, chunks.length);
+        final chunkResult = await _uploadTestLogChunkWithAdaptiveSplit(chunk);
+        _mergeTestLogUploadResults(merged, chunkResult);
+      }
+
+      return merged;
+    } on _ApiRequestException catch (e) {
+      throw Exception(e.message);
+    } on TimeoutException {
+      throw Exception('Request timeout: server took too long to respond.');
+    } on http.ClientException catch (e) {
+      throw Exception('Network error: $e');
+    } catch (e) {
+      throw Exception('Error uploading test log files: $e');
+    }
+  }
+
   /// Fetch count of already imported reference files.
   ///
   /// The UI uses this to display "Imported files: X" under the reference area.
@@ -162,6 +278,191 @@ class ApiService {
       throw Exception(e.message);
     } catch (e) {
       throw Exception('Error fetching reference import stats: $e');
+    }
+  }
+
+  /// Fetch count of already imported test log files.
+  ///
+  /// Used on app launch to show how many test files were inserted in DB.
+  static Future<Map<String, dynamic>> getTestLogImportStats() async {
+    try {
+      final response = await http
+          .get(Uri.parse('$baseUrl/api/files/logs/stats'))
+          .timeout(timeout);
+      final responseBody = response.body;
+
+      if (response.statusCode == 200) {
+        final decoded = json.decode(responseBody);
+        if (decoded is Map<String, dynamic>) return decoded;
+        if (decoded is Map) return Map<String, dynamic>.from(decoded);
+        throw Exception('Unexpected server response format.');
+      }
+
+      final errorMessage = _extractErrorMessage(responseBody) ??
+          'Request failed with status ${response.statusCode}.';
+      throw _ApiRequestException(response.statusCode, errorMessage);
+    } on TimeoutException {
+      throw Exception('Request timeout: server took too long to respond.');
+    } on http.ClientException catch (e) {
+      throw Exception('Network error: $e');
+    } on _ApiRequestException catch (e) {
+      throw Exception(e.message);
+    } catch (e) {
+      throw Exception('Error fetching test log import stats: $e');
+    }
+  }
+
+  /// Technician login for Part 2 using matricule + password.
+  static Future<Map<String, dynamic>> technicianLogin({
+    required String matricule,
+    required String password,
+  }) async {
+    final normalizedMatricule = matricule.trim();
+    final normalizedPassword = password.trim();
+    if (normalizedMatricule.isEmpty || normalizedPassword.isEmpty) {
+      throw Exception('Matricule and password are required.');
+    }
+
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl/api/files/technician/login'),
+            headers: {'Content-Type': 'application/json'},
+            body: json.encode({
+              'matricule': normalizedMatricule,
+              'password': normalizedPassword,
+            }),
+          )
+          .timeout(timeout);
+      final responseBody = response.body;
+
+      if (response.statusCode == 200) {
+        final decoded = json.decode(responseBody);
+        if (decoded is Map<String, dynamic>) return decoded;
+        if (decoded is Map) return Map<String, dynamic>.from(decoded);
+        throw Exception('Unexpected server response format.');
+      }
+
+      final errorMessage = _extractErrorMessage(responseBody) ??
+          'Request failed with status ${response.statusCode}.';
+      throw _ApiRequestException(response.statusCode, errorMessage);
+    } on TimeoutException {
+      throw Exception('Request timeout: server took too long to respond.');
+    } on http.ClientException catch (e) {
+      throw Exception('Network error: $e');
+    } on _ApiRequestException catch (e) {
+      throw Exception(e.message);
+    } catch (e) {
+      throw Exception('Error logging in technician: $e');
+    }
+  }
+
+  /// Check if a logCode exists and return a "View Failure Logs" action state.
+  static Future<Map<String, dynamic>> lookupFailureLogCode(
+      String logCode) async {
+    final normalized = logCode.trim();
+    if (normalized.isEmpty) {
+      throw Exception('logCode is required.');
+    }
+
+    try {
+      final response = await http
+          .get(Uri.parse(
+              '$baseUrl/api/files/failure-logs/lookup?logCode=${Uri.encodeQueryComponent(normalized)}'))
+          .timeout(timeout);
+      final responseBody = response.body;
+
+      if (response.statusCode == 200) {
+        final decoded = json.decode(responseBody);
+        if (decoded is Map<String, dynamic>) return decoded;
+        if (decoded is Map) return Map<String, dynamic>.from(decoded);
+        throw Exception('Unexpected server response format.');
+      }
+
+      final errorMessage = _extractErrorMessage(responseBody) ??
+          'Request failed with status ${response.statusCode}.';
+      throw _ApiRequestException(response.statusCode, errorMessage);
+    } on TimeoutException {
+      throw Exception('Request timeout: server took too long to respond.');
+    } on http.ClientException catch (e) {
+      throw Exception('Network error: $e');
+    } on _ApiRequestException catch (e) {
+      throw Exception(e.message);
+    } catch (e) {
+      throw Exception('Error searching logCode: $e');
+    }
+  }
+
+  /// List all logs sharing the same logCode (with different timestamps).
+  static Future<Map<String, dynamic>> listFailureLogsByCode(
+    String logCode, {
+    int? limit,
+  }) async {
+    final normalized = logCode.trim();
+    if (normalized.isEmpty) {
+      throw Exception('logCode is required.');
+    }
+
+    final suffix = (limit != null && limit > 0) ? '&limit=$limit' : '';
+    try {
+      final response = await http
+          .get(Uri.parse(
+              '$baseUrl/api/files/failure-logs/by-code?logCode=${Uri.encodeQueryComponent(normalized)}$suffix'))
+          .timeout(timeout);
+      final responseBody = response.body;
+
+      if (response.statusCode == 200) {
+        final decoded = json.decode(responseBody);
+        if (decoded is Map<String, dynamic>) return decoded;
+        if (decoded is Map) return Map<String, dynamic>.from(decoded);
+        throw Exception('Unexpected server response format.');
+      }
+
+      final errorMessage = _extractErrorMessage(responseBody) ??
+          'Request failed with status ${response.statusCode}.';
+      throw _ApiRequestException(response.statusCode, errorMessage);
+    } on TimeoutException {
+      throw Exception('Request timeout: server took too long to respond.');
+    } on http.ClientException catch (e) {
+      throw Exception('Network error: $e');
+    } on _ApiRequestException catch (e) {
+      throw Exception(e.message);
+    } catch (e) {
+      throw Exception('Error listing logs by code: $e');
+    }
+  }
+
+  /// Parse one selected log and return only failed components.
+  static Future<Map<String, dynamic>> getFailureLogDetails(int logId) async {
+    if (logId <= 0) {
+      throw Exception('Invalid log id.');
+    }
+
+    try {
+      final response = await http
+          .get(Uri.parse(
+              '$baseUrl/api/files/failure-logs/$logId/failed-components'))
+          .timeout(timeout);
+      final responseBody = response.body;
+
+      if (response.statusCode == 200) {
+        final decoded = json.decode(responseBody);
+        if (decoded is Map<String, dynamic>) return decoded;
+        if (decoded is Map) return Map<String, dynamic>.from(decoded);
+        throw Exception('Unexpected server response format.');
+      }
+
+      final errorMessage = _extractErrorMessage(responseBody) ??
+          'Request failed with status ${response.statusCode}.';
+      throw _ApiRequestException(response.statusCode, errorMessage);
+    } on TimeoutException {
+      throw Exception('Request timeout: server took too long to respond.');
+    } on http.ClientException catch (e) {
+      throw Exception('Network error: $e');
+    } on _ApiRequestException catch (e) {
+      throw Exception(e.message);
+    } catch (e) {
+      throw Exception('Error loading failure log details: $e');
     }
   }
 
@@ -273,6 +574,38 @@ class ApiService {
         };
         _mergeReferenceUploadResults(merged, left);
         _mergeReferenceUploadResults(merged, right);
+        return merged;
+      }
+      rethrow;
+    }
+  }
+
+  /// Send one test-log upload chunk.
+  ///
+  /// Uses the same adaptive split strategy as analysis/reference chunks.
+  static Future<Map<String, dynamic>> _uploadTestLogChunkWithAdaptiveSplit(
+      List<PlatformFile> files) async {
+    try {
+      return await _sendMultipartJsonRequest(
+        endpoint: '/api/files/add-to-db',
+        fieldName: 'files',
+        files: files,
+      );
+    } catch (e) {
+      if (_shouldSplitAndRetryChunk(e) && files.length > 1) {
+        final mid = files.length ~/ 2;
+        final left =
+            await _uploadTestLogChunkWithAdaptiveSplit(files.sublist(0, mid));
+        final right =
+            await _uploadTestLogChunkWithAdaptiveSplit(files.sublist(mid));
+        final merged = <String, dynamic>{
+          'insertedCount': 0,
+          'insertedRecords': <dynamic>[],
+          'skippedCount': 0,
+          'skippedFiles': <dynamic>[],
+        };
+        _mergeTestLogUploadResults(merged, left);
+        _mergeTestLogUploadResults(merged, right);
         return merged;
       }
       rethrow;
@@ -603,6 +936,25 @@ class ApiService {
         target['databaseError'] = '$current; $dbError';
       }
     }
+  }
+
+  /// Merge one test-log upload chunk result into overall result.
+  static void _mergeTestLogUploadResults(
+      Map<String, dynamic> target, Map<String, dynamic> source) {
+    target['insertedCount'] =
+        _asInt(target['insertedCount']) + _asInt(source['insertedCount']);
+    target['skippedCount'] =
+        _asInt(target['skippedCount']) + _asInt(source['skippedCount']);
+
+    final targetInserted = target.putIfAbsent(
+        'insertedRecords', () => <dynamic>[]) as List<dynamic>;
+    targetInserted
+        .addAll(List<dynamic>.from(source['insertedRecords'] ?? const []));
+
+    final targetSkipped =
+        target.putIfAbsent('skippedFiles', () => <dynamic>[]) as List<dynamic>;
+    targetSkipped
+        .addAll(List<dynamic>.from(source['skippedFiles'] ?? const []));
   }
 
   /// Safe conversion helper used during merge.

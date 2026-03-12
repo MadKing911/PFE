@@ -1,6 +1,7 @@
 {
   "scripts": {
-    "test:family": "node tests/measurementParser.test.js"
+    "test:family": "node tests/measurementParser.test.js",
+    "seed:users": "node scripts/seedUsers.js"
   },
   "dependencies": {
     "@prisma/client": "^4.16.0",

@@ -1,170 +1,354 @@
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Upload, Search, Filter, Download, RefreshCw,
-  CheckCircle, XCircle, ChevronDown, FileSpreadsheet, Eye
+  Upload,
+  Search,
+  Download,
+  CheckCircle,
+  XCircle,
+  ChevronDown,
+  FileSpreadsheet,
+  Eye,
+  RefreshCw,
+  AlertCircle,
+  LoaderCircle
 } from "lucide-react";
+import { toast } from "sonner";
 
-const ALL_LOGS = [
-  { id: "LOG-3281", ref: "PCB-2847", topo: "TOPO-A12", testeur: "M. Benali", date: "28/12/2025", heure: "14:32", type: "ICT", resultat: "PASS", duree: "12.4s", defauts: 0 },
-  { id: "LOG-3280", ref: "PCB-2846", topo: "TOPO-B07", testeur: "S. Amrani", date: "28/12/2025", heure: "14:18", type: "FCT", resultat: "FAIL", duree: "18.2s", defauts: 2 },
-  { id: "LOG-3279", ref: "PCB-2845", topo: "TOPO-A12", testeur: "K. Oussama", date: "28/12/2025", heure: "13:55", type: "ICT", resultat: "FAIL", duree: "9.8s", defauts: 1 },
-  { id: "LOG-3278", ref: "PCB-2844", topo: "TOPO-C03", testeur: "M. Benali", date: "28/12/2025", heure: "13:40", type: "ICT", resultat: "PASS", duree: "11.1s", defauts: 0 },
-  { id: "LOG-3277", ref: "PCB-2843", topo: "TOPO-B07", testeur: "H. Rachid", date: "28/12/2025", heure: "13:22", type: "FCT", resultat: "PASS", duree: "22.5s", defauts: 0 },
-  { id: "LOG-3276", ref: "PCB-2842", topo: "TOPO-D01", testeur: "S. Amrani", date: "27/12/2025", heure: "16:10", type: "ICT", resultat: "PASS", duree: "10.3s", defauts: 0 },
-  { id: "LOG-3275", ref: "PCB-2841", topo: "TOPO-A12", testeur: "K. Oussama", date: "27/12/2025", heure: "15:48", type: "ICT", resultat: "FAIL", duree: "8.9s", defauts: 3 },
-  { id: "LOG-3274", ref: "PCB-2840", topo: "TOPO-C03", testeur: "H. Rachid", date: "27/12/2025", heure: "15:30", type: "FCT", resultat: "PASS", duree: "19.7s", defauts: 0 },
-  { id: "LOG-3273", ref: "PCB-2839", topo: "TOPO-B07", testeur: "M. Benali", date: "27/12/2025", heure: "15:12", type: "ICT", resultat: "PASS", duree: "13.2s", defauts: 0 },
-  { id: "LOG-3272", ref: "PCB-2838", topo: "TOPO-D01", testeur: "S. Amrani", date: "27/12/2025", heure: "14:55", type: "FCT", resultat: "FAIL", duree: "20.1s", defauts: 1 },
-  { id: "LOG-3271", ref: "PCB-2837", topo: "TOPO-A12", testeur: "M. Benali", date: "26/12/2025", heure: "11:30", type: "ICT", resultat: "PASS", duree: "11.8s", defauts: 0 },
-  { id: "LOG-3270", ref: "PCB-2836", topo: "TOPO-C03", testeur: "K. Oussama", date: "26/12/2025", heure: "10:45", type: "ICT", resultat: "FAIL", duree: "7.2s", defauts: 2 },
-];
+import {
+  fetchSavedLogDetail,
+  fetchSavedLogs,
+  type SavedLogDetail,
+  type SavedLogRecord,
+  uploadLogsToDatabase
+} from "../lib/api";
 
-const TOPOS = ["Tous", "TOPO-A12", "TOPO-B07", "TOPO-C03", "TOPO-D01"];
-const TESTEURS = ["Tous", "M. Benali", "S. Amrani", "K. Oussama", "H. Rachid"];
 const TYPES = ["Tous", "ICT", "FCT"];
-const RESULTATS = ["Tous", "PASS", "FAIL"];
+const RESULTS = ["Tous", "PASS", "FAIL", "ABORT"];
+
+function formatDate(dateValue: string) {
+  const date = new Date(dateValue);
+  if (Number.isNaN(date.getTime())) return dateValue;
+
+  return new Intl.DateTimeFormat("fr-FR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit"
+  }).format(date);
+}
+
+function resultBadgeClasses(status: string | null) {
+  switch (String(status || "").toUpperCase()) {
+    case "PASS":
+      return "bg-green-500/10 text-green-400";
+    case "FAIL":
+      return "bg-red-500/10 text-red-400";
+    case "ABORT":
+      return "bg-amber-500/10 text-amber-400";
+    default:
+      return "bg-slate-500/10 text-slate-300";
+  }
+}
+
+function ResultIcon({ status }: { status: string | null }) {
+  return String(status || "").toUpperCase() === "PASS"
+    ? <CheckCircle className="w-3.5 h-3.5" />
+    : <XCircle className="w-3.5 h-3.5" />;
+}
 
 export function LogsICTFCT() {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [logs, setLogs] = useState<SavedLogRecord[]>([]);
+  const [totalLogs, setTotalLogs] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState("");
   const [search, setSearch] = useState("");
-  const [topo, setTopo] = useState("Tous");
-  const [testeur, setTesteur] = useState("Tous");
   const [type, setType] = useState("Tous");
-  const [resultat, setResultat] = useState("Tous");
+  const [result, setResult] = useState("Tous");
   const [showImport, setShowImport] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const [selectedLog, setSelectedLog] = useState<string | null>(null);
+  const [selectedLogId, setSelectedLogId] = useState<number | null>(null);
+  const [selectedLogDetail, setSelectedLogDetail] = useState<SavedLogDetail | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
 
-  const filtered = ALL_LOGS.filter(l => {
-    if (search && !l.ref.toLowerCase().includes(search.toLowerCase()) && !l.id.toLowerCase().includes(search.toLowerCase())) return false;
-    if (topo !== "Tous" && l.topo !== topo) return false;
-    if (testeur !== "Tous" && l.testeur !== testeur) return false;
-    if (type !== "Tous" && l.type !== type) return false;
-    if (resultat !== "Tous" && l.resultat !== resultat) return false;
-    return true;
-  });
+  async function loadLogs(showLoader = false) {
+    if (showLoader) setLoading(true);
+    setRefreshing(true);
+    setError("");
 
-  const selectedDetail = ALL_LOGS.find(l => l.id === selectedLog);
+    try {
+      const response = await fetchSavedLogs();
+      setLogs(response.logs);
+      setTotalLogs(response.totalLogs);
+      if (!response.logs.some((log) => log.id === selectedLogId)) {
+        setSelectedLogId(response.logs[0]?.id ?? null);
+      }
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : "Impossible de charger les logs");
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadLogs(true);
+  }, []);
+
+  useEffect(() => {
+    if (!selectedLogId) {
+      setSelectedLogDetail(null);
+      return;
+    }
+
+    let active = true;
+    setDetailLoading(true);
+
+    fetchSavedLogDetail(selectedLogId)
+      .then((detail) => {
+        if (!active) return;
+        setSelectedLogDetail(detail);
+      })
+      .catch(() => {
+        if (!active) return;
+        setSelectedLogDetail(null);
+      })
+      .finally(() => {
+        if (!active) return;
+        setDetailLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [selectedLogId]);
+
+  async function handleFiles(files: File[]) {
+    if (!files.length) return;
+
+    setUploading(true);
+    setError("");
+    const loadingToastId = toast.loading("Import en cours", {
+      description: "Les fichiers sont en train d'etre enregistres dans la base de donnees.",
+      duration: Infinity,
+    });
+
+    try {
+      const response = await uploadLogsToDatabase(files);
+      const descriptionParts = [`${response.insertedCount} ajoutes en base`];
+      if (response.skippedCount > 0) {
+        descriptionParts.push(`${response.skippedCount} ignores`);
+      }
+
+      toast.success("Import termine", {
+        id: loadingToastId,
+        description: descriptionParts.join(" • "),
+      });
+
+      await loadLogs(false);
+      setShowImport(false);
+    } catch (uploadError) {
+      const message = uploadError instanceof Error ? uploadError.message : "Impossible d'ajouter les logs";
+      setError(message);
+      toast.error("Import echoue", {
+        id: loadingToastId,
+        description: message,
+      });
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+    }
+  }
+
+  const filteredLogs = useMemo(() => (
+    logs.filter((log) => {
+      const matchesSearch = !search || [
+        log.fileName,
+        log.logCode,
+        log.sn || "",
+        log.family || "",
+        log.programName || ""
+      ].some((value) => value.toLowerCase().includes(search.toLowerCase()));
+
+      if (!matchesSearch) return false;
+      if (type !== "Tous" && log.testType !== type) return false;
+      if (result !== "Tous" && (log.status || "UNKNOWN").toUpperCase() !== result) return false;
+      return true;
+    })
+  ), [logs, result, search, type]);
+
+  const selectedSummary = filteredLogs.find((log) => log.id === selectedLogId) || null;
 
   return (
     <div className="space-y-5 max-w-7xl mx-auto">
-      {/* Top bar */}
       <div className="flex items-center justify-between gap-4 flex-wrap">
         <div className="flex items-center gap-3 flex-wrap">
-          {/* Search */}
           <div className="relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
             <input
               value={search}
-              onChange={e => setSearch(e.target.value)}
-              placeholder="Rechercher par référence..."
-              className="bg-slate-900 border border-slate-700 rounded-lg pl-9 pr-4 py-2 text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:border-blue-500 w-56"
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Rechercher par code, SN ou fichier..."
+              className="bg-slate-900 border border-slate-700 rounded-lg pl-9 pr-4 py-2 text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:border-blue-500 w-72"
             />
           </div>
-          {/* Filters */}
           {[
-            { label: "Topo", options: TOPOS, val: topo, set: setTopo },
-            { label: "Testeur", options: TESTEURS, val: testeur, set: setTesteur },
-            { label: "Type", options: TYPES, val: type, set: setType },
-            { label: "Résultat", options: RESULTATS, val: resultat, set: setResultat },
-          ].map(f => (
-            <div key={f.label} className="relative">
+            { label: "Type", options: TYPES, value: type, setter: setType },
+            { label: "Resultat", options: RESULTS, value: result, setter: setResult },
+          ].map((filter) => (
+            <div key={filter.label} className="relative">
               <select
-                value={f.val}
-                onChange={e => f.set(e.target.value)}
+                value={filter.value}
+                onChange={(e) => filter.setter(e.target.value)}
                 className="appearance-none bg-slate-900 border border-slate-700 rounded-lg px-3 pr-8 py-2 text-sm text-slate-300 focus:outline-none focus:border-blue-500 cursor-pointer"
               >
-                {f.options.map(o => <option key={o}>{o}</option>)}
+                {filter.options.map((option) => <option key={option}>{option}</option>)}
               </select>
               <ChevronDown className="absolute right-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
             </div>
           ))}
+          <button
+            onClick={() => void loadLogs(false)}
+            className="flex items-center gap-2 px-3 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-slate-300 text-sm transition-colors"
+            disabled={refreshing || uploading}
+          >
+            <RefreshCw className={`w-4 h-4 ${refreshing ? "animate-spin" : ""}`} />
+            Recharger
+          </button>
         </div>
-        <div className="flex items-center gap-2">
-          <button className="flex items-center gap-2 px-3 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-slate-300 text-sm transition-colors">
-            <Download className="w-4 h-4" /> Exporter
+
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-2 px-3 py-2 bg-emerald-500/10 border border-emerald-500/20 rounded-lg text-emerald-300 text-sm">
+            <span className="inline-flex h-2 w-2 rounded-full bg-emerald-400" />
+            <span>{totalLogs} logs en base</span>
+          </div>
+          <button className="flex items-center gap-2 px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-slate-500 text-sm cursor-not-allowed">
+            <Download className="w-4 h-4" />
+            Exporter
           </button>
           <button
-            onClick={() => setShowImport(!showImport)}
-            className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 rounded-lg text-white text-sm transition-colors font-medium"
+            onClick={() => setShowImport((current) => !current)}
+            disabled={uploading}
+            className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-60 disabled:cursor-not-allowed rounded-lg text-white text-sm transition-colors font-medium"
           >
-            <Upload className="w-4 h-4" /> Importer logs
+            {uploading ? <LoaderCircle className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+            {uploading ? "Import en cours..." : "Ajouter des logs"}
           </button>
         </div>
       </div>
 
-      {/* Import zone */}
+      {uploading && (
+        <div className="rounded-xl border border-blue-500/30 bg-blue-500/10 px-4 py-4">
+          <div className="flex items-center gap-3 text-blue-200">
+            <LoaderCircle className="w-5 h-5 animate-spin" />
+            <div>
+              <p className="text-sm font-medium">Import vers la base de donnees en cours</p>
+              <p className="text-xs text-blue-200/80">
+                L'application attend la fin de l'enregistrement. N'interrompez pas cette operation.
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        accept=".log,.txt,.csv"
+        className="hidden"
+        onChange={(e) => void handleFiles(Array.from(e.target.files || []))}
+      />
+
+      {error && (
+        <div className="rounded-xl border px-4 py-3 text-sm border-red-500/30 bg-red-500/10 text-red-300">
+          <span className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4" />
+            {error}
+          </span>
+        </div>
+      )}
+
       {showImport && (
         <div
-          onDragOver={e => { e.preventDefault(); setDragging(true); }}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragging(true);
+          }}
           onDragLeave={() => setDragging(false)}
-          onDrop={e => { e.preventDefault(); setDragging(false); setShowImport(false); }}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragging(false);
+            void handleFiles(Array.from(e.dataTransfer.files || []));
+          }}
           className={`border-2 border-dashed rounded-xl p-8 text-center transition-all ${dragging ? "border-blue-400 bg-blue-500/5" : "border-slate-700 bg-slate-900/50"}`}
         >
           <FileSpreadsheet className="w-10 h-10 text-slate-500 mx-auto mb-3" />
-          <p className="text-slate-300 font-medium">Déposer les fichiers ici</p>
-          <p className="text-slate-500 text-sm mt-1">Formats acceptés : CSV, Excel (.xlsx), TXT</p>
-          <button className="mt-4 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm transition-colors font-medium">
-            Parcourir les fichiers
+          <p className="text-slate-300 font-medium">
+            {uploading ? "Ajout en base de donnees..." : "Deposer les fichiers ici pour les enregistrer directement"}
+          </p>
+          <p className="text-slate-500 text-sm mt-1">
+            Les fichiers sont envoyes vers la base et seront recharges automatiquement au prochain lancement.
+          </p>
+          <button
+            onClick={() => fileInputRef.current?.click()}
+            disabled={uploading}
+            className="mt-4 px-4 py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white rounded-lg text-sm transition-colors font-medium"
+          >
+            {uploading ? "Import en cours..." : "Parcourir les fichiers"}
           </button>
         </div>
       )}
 
-      {/* Stats strip */}
-      <div className="grid grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         {[
-          { label: "Total filtrés", val: filtered.length, color: "text-slate-200" },
-          { label: "PASS", val: filtered.filter(l => l.resultat === "PASS").length, color: "text-green-400" },
-          { label: "FAIL", val: filtered.filter(l => l.resultat === "FAIL").length, color: "text-red-400" },
-          { label: "Taux PASS", val: filtered.length ? `${Math.round(filtered.filter(l => l.resultat === "PASS").length / filtered.length * 100)}%` : "—", color: "text-blue-400" },
-        ].map(s => (
-          <div key={s.label} className="bg-slate-900 border border-slate-800 rounded-lg p-3 text-center">
-            <p className={`text-xl font-bold ${s.color}`}>{s.val}</p>
-            <p className="text-slate-500 text-xs mt-0.5">{s.label}</p>
+          { label: "Total en base", value: totalLogs, color: "text-slate-200" },
+          { label: "PASS", value: logs.filter((log) => (log.status || "").toUpperCase() === "PASS").length, color: "text-green-400" },
+          { label: "FAIL", value: logs.filter((log) => (log.status || "").toUpperCase() === "FAIL").length, color: "text-red-400" },
+          { label: "ABORT", value: logs.filter((log) => (log.status || "").toUpperCase() === "ABORT").length, color: "text-amber-400" },
+        ].map((stat) => (
+          <div key={stat.label} className="bg-slate-900 border border-slate-800 rounded-lg p-3 text-center">
+            <p className={`text-xl font-bold ${stat.color}`}>{stat.value}</p>
+            <p className="text-slate-500 text-xs mt-0.5">{stat.label}</p>
           </div>
         ))}
       </div>
 
-      {/* Table + Detail */}
       <div className="flex gap-4">
-        <div className={`flex-1 bg-slate-900 border border-slate-800 rounded-xl overflow-hidden ${selectedLog ? "min-w-0" : ""}`}>
+        <div className={`flex-1 bg-slate-900 border border-slate-800 rounded-xl overflow-hidden ${selectedSummary ? "min-w-0" : ""}`}>
           <div className="overflow-x-auto">
             <table className="w-full">
               <thead>
                 <tr className="border-b border-slate-800 bg-slate-800/50">
-                  {["ID Log", "Référence", "Topo/Repère", "Testeur", "Date", "Type", "Durée", "Résultat", "Défauts", ""].map(h => (
-                    <th key={h} className="text-left text-slate-400 px-4 py-3 whitespace-nowrap" style={{ fontSize: "0.75rem" }}>{h}</th>
+                  {["Code", "Fichier", "Date test", "Type", "Resultat", "Mesures", "SN", ""].map((heading) => (
+                    <th key={heading} className="text-left text-slate-400 px-4 py-3 whitespace-nowrap text-xs">{heading}</th>
                   ))}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800">
-                {filtered.map(log => (
+                {!loading && filteredLogs.map((log) => (
                   <tr
                     key={log.id}
-                    className={`hover:bg-slate-800/50 transition-colors cursor-pointer ${selectedLog === log.id ? "bg-blue-600/10 border-l-2 border-blue-500" : ""}`}
-                    onClick={() => setSelectedLog(selectedLog === log.id ? null : log.id)}
+                    className={`hover:bg-slate-800/50 transition-colors cursor-pointer ${selectedLogId === log.id ? "bg-blue-600/10 border-l-2 border-blue-500" : ""}`}
+                    onClick={() => setSelectedLogId(selectedLogId === log.id ? null : log.id)}
                   >
-                    <td className="px-4 py-3 text-slate-400 text-xs font-mono">{log.id}</td>
-                    <td className="px-4 py-3 text-slate-200 text-sm font-medium">{log.ref}</td>
-                    <td className="px-4 py-3 text-slate-400 text-sm">{log.topo}</td>
-                    <td className="px-4 py-3 text-slate-400 text-sm">{log.testeur}</td>
-                    <td className="px-4 py-3 text-slate-500 text-xs whitespace-nowrap">{log.date} {log.heure}</td>
+                    <td className="px-4 py-3 text-blue-400 text-xs font-mono">{log.logCode}</td>
+                    <td className="px-4 py-3 text-slate-200 text-sm font-medium">{log.fileName}</td>
+                    <td className="px-4 py-3 text-slate-400 text-sm whitespace-nowrap">{formatDate(log.dateCreation)}</td>
+                    <td className="px-4 py-3 text-slate-300 text-sm">{log.testType}</td>
                     <td className="px-4 py-3">
-                      <span className={`text-xs px-2 py-0.5 rounded font-medium ${log.type === "ICT" ? "bg-blue-500/10 text-blue-400" : "bg-violet-500/10 text-violet-400"}`}>{log.type}</span>
-                    </td>
-                    <td className="px-4 py-3 text-slate-400 text-sm">{log.duree}</td>
-                    <td className="px-4 py-3">
-                      <span className={`flex items-center gap-1.5 text-xs font-bold w-fit ${log.resultat === "PASS" ? "text-green-400" : "text-red-400"}`}>
-                        {log.resultat === "PASS" ? <CheckCircle className="w-3.5 h-3.5" /> : <XCircle className="w-3.5 h-3.5" />}
-                        {log.resultat}
+                      <span className={`flex items-center gap-1.5 text-xs font-bold w-fit ${resultBadgeClasses(log.status)}`}>
+                        <ResultIcon status={log.status} />
+                        {(log.status || "UNKNOWN").toUpperCase()}
                       </span>
                     </td>
-                    <td className="px-4 py-3">
-                      {log.defauts > 0 ? (
-                        <span className="bg-red-500/10 text-red-400 text-xs px-2 py-0.5 rounded-full">{log.defauts}</span>
-                      ) : (
-                        <span className="text-slate-600 text-xs">—</span>
-                      )}
-                    </td>
+                    <td className="px-4 py-3 text-slate-400 text-sm">{log.measurementCount}</td>
+                    <td className="px-4 py-3 text-slate-500 text-xs">{log.sn || "-"}</td>
                     <td className="px-4 py-3">
                       <button className="p-1 rounded text-slate-500 hover:text-blue-400 transition-colors">
                         <Eye className="w-4 h-4" />
@@ -174,62 +358,97 @@ export function LogsICTFCT() {
                 ))}
               </tbody>
             </table>
-            {filtered.length === 0 && (
-              <div className="text-center py-12 text-slate-500">Aucun log ne correspond aux filtres sélectionnés.</div>
+            {loading && (
+              <div className="text-center py-12 text-slate-500">Chargement des logs enregistres...</div>
+            )}
+            {!loading && filteredLogs.length === 0 && (
+              <div className="text-center py-12 text-slate-500">Aucun log enregistre ne correspond aux filtres selectionnes.</div>
             )}
           </div>
           <div className="px-4 py-3 border-t border-slate-800 flex items-center justify-between">
-            <p className="text-slate-500 text-xs">{filtered.length} résultats</p>
-            <div className="flex items-center gap-2">
-              {[1, 2, 3].map(p => (
-                <button key={p} className={`w-7 h-7 rounded text-xs transition-colors ${p === 1 ? "bg-blue-600 text-white" : "text-slate-400 hover:bg-slate-800"}`}>{p}</button>
-              ))}
-            </div>
+            <p className="text-slate-500 text-xs">{filteredLogs.length} logs affiches</p>
+            <p className="text-slate-600 text-xs">Charges automatiquement depuis la base</p>
           </div>
         </div>
 
-        {/* Detail panel */}
-        {selectedDetail && (
-          <div className="w-72 bg-slate-900 border border-slate-800 rounded-xl p-5 flex-shrink-0 self-start">
+        {selectedSummary && (
+          <div className="w-[26rem] bg-slate-900 border border-slate-800 rounded-xl p-5 flex-shrink-0 self-start">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-white font-semibold text-sm">Détail du log</h3>
-              <button onClick={() => setSelectedLog(null)} className="text-slate-500 hover:text-slate-300 text-xs">✕</button>
+              <h3 className="text-white font-semibold text-sm">Detail du log</h3>
+              <button onClick={() => setSelectedLogId(null)} className="text-slate-500 hover:text-slate-300 text-xs">x</button>
             </div>
+            {detailLoading && (
+              <div className="text-slate-500 text-sm mb-4">Chargement du contenu enregistre...</div>
+            )}
             <div className="space-y-3">
               {[
-                { label: "ID", val: selectedDetail.id },
-                { label: "Référence", val: selectedDetail.ref },
-                { label: "Topo/Repère", val: selectedDetail.topo },
-                { label: "Testeur", val: selectedDetail.testeur },
-                { label: "Date", val: `${selectedDetail.date} ${selectedDetail.heure}` },
-                { label: "Type de test", val: selectedDetail.type },
-                { label: "Durée", val: selectedDetail.duree },
-                { label: "Nombre de défauts", val: selectedDetail.defauts.toString() },
-              ].map(item => (
-                <div key={item.label} className="flex justify-between items-center border-b border-slate-800 pb-2">
+                { label: "Code complet", value: selectedLogDetail?.logCode || selectedSummary.logCode },
+                { label: "Fichier", value: selectedLogDetail?.fileName || selectedSummary.fileName },
+                { label: "Date test", value: formatDate(selectedLogDetail?.dateCreation || selectedSummary.dateCreation) },
+                { label: "Type", value: selectedLogDetail?.testType || selectedSummary.testType },
+                { label: "Resultat", value: (selectedLogDetail?.status || selectedSummary.status || "UNKNOWN").toUpperCase() },
+                { label: "Famille", value: selectedLogDetail?.family || selectedSummary.family || "-" },
+                { label: "SN", value: selectedLogDetail?.sn || selectedSummary.sn || "-" },
+                { label: "Programme", value: selectedLogDetail?.programName || selectedSummary.programName || "-" },
+                { label: "Mode", value: selectedLogDetail?.mode || selectedSummary.mode || "-" },
+                { label: "Mesures utiles", value: String(selectedLogDetail?.parsedMeasurements.length ?? selectedSummary.measurementCount) },
+              ].map((item) => (
+                <div key={item.label} className="flex justify-between items-center border-b border-slate-800 pb-2 gap-3">
                   <span className="text-slate-500 text-xs">{item.label}</span>
-                  <span className="text-slate-200 text-xs font-medium">{item.val}</span>
+                  <span className="text-slate-200 text-xs font-medium text-right break-all">{item.value}</span>
                 </div>
               ))}
-              <div className="flex justify-between items-center">
-                <span className="text-slate-500 text-xs">Résultat</span>
-                <span className={`text-xs font-bold px-2 py-0.5 rounded ${selectedDetail.resultat === "PASS" ? "bg-green-500/10 text-green-400" : "bg-red-500/10 text-red-400"}`}>
-                  {selectedDetail.resultat}
-                </span>
+            </div>
+
+            <div className="mt-5">
+              <h4 className="text-slate-300 text-xs font-semibold uppercase tracking-wide mb-2">Contenu brut enregistre</h4>
+              <div className="max-h-56 overflow-auto rounded-lg border border-slate-800 bg-slate-950/70 p-3">
+                <pre className="text-[11px] leading-5 text-slate-300 whitespace-pre-wrap break-words">
+                  {selectedLogDetail?.rawContent || "Aucun contenu brut disponible."}
+                </pre>
               </div>
             </div>
-            <div className="mt-4 space-y-2">
-              <button className="w-full flex items-center justify-center gap-2 py-2 bg-blue-600/10 border border-blue-500/20 text-blue-400 rounded-lg text-xs hover:bg-blue-600/20 transition-colors">
-                <Download className="w-3.5 h-3.5" /> Télécharger le log
-              </button>
-              {selectedDetail.resultat === "FAIL" && (
-                <button className="w-full flex items-center justify-center gap-2 py-2 bg-orange-500/10 border border-orange-500/20 text-orange-400 rounded-lg text-xs hover:bg-orange-500/20 transition-colors">
-                  Lancer le diagnostic
-                </button>
-              )}
+
+            <div className="mt-5">
+              <h4 className="text-slate-300 text-xs font-semibold uppercase tracking-wide mb-2">Mesures enregistrees</h4>
+              <div className="max-h-64 overflow-auto rounded-lg border border-slate-800 bg-slate-950/50">
+                <table className="w-full">
+                  <thead>
+                    <tr className="border-b border-slate-800 bg-slate-900/70">
+                      {["Code", "Valeur", "Min", "Max"].map((heading) => (
+                        <th key={heading} className="px-3 py-2 text-left text-[11px] text-slate-500">{heading}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800">
+                    {(selectedLogDetail?.parsedMeasurements || []).map((measurement, index) => (
+                      <tr key={`${measurement.code}-${measurement.lineNumber || index}`}>
+                        <td className="px-3 py-2 text-[11px] text-blue-300 font-mono">{measurement.code}</td>
+                        <td className="px-3 py-2 text-[11px] text-slate-300">{measurement.actualDisplay || "-"}</td>
+                        <td className="px-3 py-2 text-[11px] text-slate-400">{measurement.minDisplay}</td>
+                        <td className="px-3 py-2 text-[11px] text-slate-400">{measurement.maxDisplay}</td>
+                      </tr>
+                    ))}
+                    {!detailLoading && (selectedLogDetail?.parsedMeasurements.length || 0) === 0 && (
+                      <tr>
+                        <td colSpan={4} className="px-3 py-4 text-center text-[11px] text-slate-500">
+                          Aucune mesure enregistree pour ce fichier.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         )}
+      </div>
+
+      <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/70 px-4 py-3">
+        <p className="text-slate-400 text-sm">
+          Base de donnees TestLog synchronisee avec les imports de cette application.
+        </p>
+        <p className="text-emerald-300 text-sm font-medium">{totalLogs} fichiers importes depuis la base</p>
       </div>
     </div>
   );

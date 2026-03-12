@@ -15,6 +15,7 @@ const {
   getReferenceImportStats,
   mapPrismaError
 } = require('../services/refDatabaseService');
+const { verifyReferencePassword } = require('../services/userPasswordService');
 
 const router = express.Router();
 
@@ -73,6 +74,32 @@ router.get('/stats', async (req, res) => {
         console.error('REF stats filesystem fallback error:', fallbackError);
         return res.status(500).json({ error: `${mapped} Filesystem fallback also failed.` });
       }
+    }
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+router.post('/verify-password', async (req, res) => {
+  try {
+    const password = String(req.body?.password || '');
+    if (!password.trim()) {
+      return res.status(400).json({ error: 'Password is required' });
+    }
+
+    const verification = await verifyReferencePassword(password);
+    if (!verification.authorized) {
+      return res.status(401).json({ error: 'Invalid password' });
+    }
+
+    return res.status(200).json({
+      authorized: true,
+      user: verification.user
+    });
+  } catch (e) {
+    console.error('REF password verification error:', e);
+    const mapped = mapPrismaError(e);
+    if (mapped) {
+      return res.status(500).json({ error: mapped });
     }
     return res.status(500).json({ error: 'Internal server error' });
   }

@@ -17,8 +17,9 @@ import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:anomaly_filter/services/api_service.dart';
 import 'package:anomaly_filter/models/analysis_result.dart';
-import 'package:anomaly_filter/screens/component_chart_screen.dart';
-import 'package:anomaly_filter/screens/mismatch_details_screen.dart';
+import 'package:anomaly_filter/screens/app_part_drawer.dart';
+import 'package:anomaly_filter/screens/part1/component_chart_screen.dart';
+import 'package:anomaly_filter/screens/part1/mismatch_details_screen.dart';
 import 'package:anomaly_filter/utils/measurement_parsing_utils.dart';
 
 /// Home Screen Widget
@@ -38,9 +39,14 @@ class _HomeScreenState extends State<HomeScreen> {
   // Track if currently loading (showing spinner)
   bool isAnalyzing = false;
   bool isImportingReferences = false;
+  bool isVerifyingReferencePassword = false;
+  bool isImportingTestLogs = false;
   bool isLoadingReferenceStats = false;
+  bool isLoadingTestLogStats = false;
   Timer? referenceStatsRetryTimer;
+  Timer? testLogStatsRetryTimer;
   int referenceStatsRetryAttempts = 0;
+  int testLogStatsRetryAttempts = 0;
 
   // Store analysis results
   AnalysisResult? analysisResult;
@@ -48,9 +54,18 @@ class _HomeScreenState extends State<HomeScreen> {
   // Store error message if something goes wrong
   String? errorMessage;
   int? importedReferenceFilesCount;
+  int? importedTestLogFilesCount;
   String referenceStatsSource = 'database';
+  String testLogStatsSource = 'database';
   String? analysisBatchProgressText;
   String? referenceBatchProgressText;
+  String? testLogBatchProgressText;
+  int? analysisBatchCurrent;
+  int? analysisBatchTotal;
+  int? referenceBatchCurrent;
+  int? referenceBatchTotal;
+  int? testLogBatchCurrent;
+  int? testLogBatchTotal;
 
   // Track selected files for analysis
   List<PlatformFile> selectedFiles = [];
@@ -61,6 +76,11 @@ class _HomeScreenState extends State<HomeScreen> {
   // Selected index for anomaly detail filtering
   String? selectedIndexCode;
   String? expandedMismatchIndexCode;
+  DateTime? indexFilterFromDateTime;
+  DateTime? indexFilterToDateTime;
+  String indexCodeFilterText = '';
+  final TextEditingController indexCodeFilterController =
+      TextEditingController();
   int visibleMismatchFilesCount = mismatchFilesPageSize;
   bool showComponentChartOptions = false;
   bool isPreparingComponentChart = false;
@@ -69,17 +89,24 @@ class _HomeScreenState extends State<HomeScreen> {
 
   // Helper getter: true when any long operation is running.
   // Used to disable buttons and prevent overlapping actions.
-  bool get isBusy => isAnalyzing || isImportingReferences;
+  bool get isBusy =>
+      isAnalyzing ||
+      isImportingReferences ||
+      isImportingTestLogs ||
+      isVerifyingReferencePassword;
 
   @override
   void initState() {
     super.initState();
     _loadReferenceImportStats();
+    _loadTestLogImportStats();
   }
 
   @override
   void dispose() {
     referenceStatsRetryTimer?.cancel();
+    testLogStatsRetryTimer?.cancel();
+    indexCodeFilterController.dispose();
     super.dispose();
   }
 
@@ -119,6 +146,45 @@ class _HomeScreenState extends State<HomeScreen> {
     referenceStatsRetryTimer = Timer(const Duration(seconds: 3), () {
       if (!mounted) return;
       _loadReferenceImportStats();
+    });
+  }
+
+  /// Load imported test log stats from backend.
+  ///
+  /// If backend is temporarily unavailable, we retry a few times.
+  Future<void> _loadTestLogImportStats() async {
+    setState(() => isLoadingTestLogStats = true);
+
+    try {
+      final stats = await ApiService.getTestLogImportStats();
+      if (!mounted) return;
+
+      setState(() {
+        importedTestLogFilesCount =
+            (stats['importedFiles'] as num?)?.toInt() ?? 0;
+        testLogStatsSource = (stats['source'] ?? 'database').toString();
+        isLoadingTestLogStats = false;
+      });
+      testLogStatsRetryAttempts = 0;
+      testLogStatsRetryTimer?.cancel();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        importedTestLogFilesCount = null;
+        isLoadingTestLogStats = false;
+      });
+      _scheduleTestLogStatsRetry();
+    }
+  }
+
+  /// Retry loader with delay, up to 5 attempts.
+  void _scheduleTestLogStatsRetry() {
+    if (testLogStatsRetryAttempts >= 5) return;
+    testLogStatsRetryTimer?.cancel();
+    testLogStatsRetryAttempts++;
+    testLogStatsRetryTimer = Timer(const Duration(seconds: 3), () {
+      if (!mounted) return;
+      _loadTestLogImportStats();
     });
   }
 
@@ -170,6 +236,10 @@ class _HomeScreenState extends State<HomeScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Selected ${files.length} reference file(s)')),
       );
+
+      // Immediately request password after file selection.
+      // This matches the expected flow: select files -> popup -> upload.
+      await _verifyPasswordAndUploadReferenceFiles();
     } catch (e) {
       setState(() => errorMessage = 'Error selecting reference files: $e');
     }
@@ -194,7 +264,14 @@ class _HomeScreenState extends State<HomeScreen> {
         isImportingReferences = true;
         errorMessage = null;
         referenceBatchProgressText = null;
+        referenceBatchCurrent = null;
+        referenceBatchTotal = null;
         analysisBatchProgressText = null;
+        analysisBatchCurrent = null;
+        analysisBatchTotal = null;
+        testLogBatchProgressText = null;
+        testLogBatchCurrent = null;
+        testLogBatchTotal = null;
         // Clear previous analysis view while references are being updated.
         analysisResult = null;
         selectedIndexCode = null;
@@ -214,7 +291,9 @@ class _HomeScreenState extends State<HomeScreen> {
           if (!mounted) return;
           setState(() {
             referenceBatchProgressText =
-                'Importing batch $currentBatch/$totalBatches...';
+                'Adding files to database (batch $currentBatch/$totalBatches)...';
+            referenceBatchCurrent = currentBatch;
+            referenceBatchTotal = totalBatches;
           });
         },
       );
@@ -243,6 +322,11 @@ class _HomeScreenState extends State<HomeScreen> {
         selectedRefFiles = [];
         isImportingReferences = false;
         referenceBatchProgressText = null;
+        referenceBatchCurrent = null;
+        referenceBatchTotal = null;
+        testLogBatchProgressText = null;
+        testLogBatchCurrent = null;
+        testLogBatchTotal = null;
         if (fallbackToFilesystem &&
             databaseError != null &&
             databaseError.isNotEmpty) {
@@ -257,6 +341,167 @@ class _HomeScreenState extends State<HomeScreen> {
         errorMessage = e.toString();
         isImportingReferences = false;
         referenceBatchProgressText = null;
+        referenceBatchCurrent = null;
+        referenceBatchTotal = null;
+        testLogBatchProgressText = null;
+        testLogBatchCurrent = null;
+        testLogBatchTotal = null;
+      });
+    }
+  }
+
+  Future<String?> _showReferencePasswordDialog() async {
+    final passwordController = TextEditingController();
+
+    final result = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        title: const Text('Reference Password'),
+        content: TextField(
+          controller: passwordController,
+          autofocus: true,
+          obscureText: true,
+          decoration: const InputDecoration(
+            labelText: 'Password',
+            hintText: 'Enter password',
+          ),
+          onSubmitted: (value) =>
+              Navigator.of(context).pop(value.trim().isEmpty ? null : value),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(null),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              final value = passwordController.text.trim();
+              Navigator.of(context).pop(value.isEmpty ? null : value);
+            },
+            child: const Text('Confirm'),
+          ),
+        ],
+      ),
+    );
+
+    passwordController.dispose();
+    return result;
+  }
+
+  /// Ask for password, verify against database users, then upload reference files.
+  Future<void> _verifyPasswordAndUploadReferenceFiles() async {
+    if (selectedRefFiles.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Please select reference files first')),
+        );
+      }
+      return;
+    }
+
+    final password = await _showReferencePasswordDialog();
+    if (password == null || password.trim().isEmpty) return;
+
+    try {
+      setState(() {
+        isVerifyingReferencePassword = true;
+        errorMessage = null;
+      });
+
+      final verification = await ApiService.verifyReferencePassword(password);
+      final authorized = verification['authorized'] == true;
+      if (!authorized) {
+        throw Exception('Invalid password');
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Password verification failed: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+        setState(() {
+          isVerifyingReferencePassword = false;
+        });
+      }
+      return;
+    }
+
+    if (mounted) {
+      setState(() {
+        isVerifyingReferencePassword = false;
+      });
+    }
+    await _uploadReferenceFiles();
+  }
+
+  /// Import selected test files to TestLog database table.
+  ///
+  /// Duplicate logic is handled by backend:
+  /// - same (code + date) => skipped
+  /// - same code with different date => inserted
+  Future<void> _importTestLogFiles() async {
+    if (selectedFiles.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Please select files to import first')),
+        );
+      }
+      return;
+    }
+
+    try {
+      setState(() {
+        isImportingTestLogs = true;
+        errorMessage = null;
+        testLogBatchProgressText = null;
+        testLogBatchCurrent = null;
+        testLogBatchTotal = null;
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 16));
+
+      final result = await ApiService.uploadTestLogFiles(
+        selectedFiles,
+        onBatchProgress: (currentBatch, totalBatches) {
+          if (!mounted) return;
+          setState(() {
+            testLogBatchProgressText =
+                'Adding files to database (batch $currentBatch/$totalBatches)...';
+            testLogBatchCurrent = currentBatch;
+            testLogBatchTotal = totalBatches;
+          });
+        },
+      );
+
+      final insertedCount = result['insertedCount'] ?? 0;
+      final skippedCount = result['skippedCount'] ?? 0;
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+                'Inserted: $insertedCount, skipped duplicates: $skippedCount'),
+          ),
+        );
+      }
+
+      setState(() {
+        isImportingTestLogs = false;
+        testLogBatchProgressText = null;
+        testLogBatchCurrent = null;
+        testLogBatchTotal = null;
+      });
+
+      await _loadTestLogImportStats();
+    } catch (e) {
+      setState(() {
+        errorMessage = e.toString();
+        isImportingTestLogs = false;
+        testLogBatchProgressText = null;
+        testLogBatchCurrent = null;
+        testLogBatchTotal = null;
       });
     }
   }
@@ -281,6 +526,11 @@ class _HomeScreenState extends State<HomeScreen> {
         isAnalyzing = true;
         errorMessage = null;
         analysisBatchProgressText = null;
+        analysisBatchCurrent = null;
+        analysisBatchTotal = null;
+        testLogBatchProgressText = null;
+        testLogBatchCurrent = null;
+        testLogBatchTotal = null;
         analysisResult = null;
         selectedIndexCode = null;
         expandedMismatchIndexCode = null;
@@ -300,6 +550,8 @@ class _HomeScreenState extends State<HomeScreen> {
           setState(() {
             analysisBatchProgressText =
                 'Analyzing batch $currentBatch/$totalBatches...';
+            analysisBatchCurrent = currentBatch;
+            analysisBatchTotal = totalBatches;
           });
         },
       );
@@ -310,6 +562,11 @@ class _HomeScreenState extends State<HomeScreen> {
         analysisResult = result;
         isAnalyzing = false;
         analysisBatchProgressText = null;
+        analysisBatchCurrent = null;
+        analysisBatchTotal = null;
+        testLogBatchProgressText = null;
+        testLogBatchCurrent = null;
+        testLogBatchTotal = null;
         selectedIndexCode = null;
         expandedMismatchIndexCode = null;
         visibleMismatchFilesCount = mismatchFilesPageSize;
@@ -328,15 +585,91 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         );
       }
+
+      await _loadTestLogImportStats();
     } catch (e) {
       // Handle error
       setState(() {
         errorMessage = e.toString();
         isAnalyzing = false;
         analysisBatchProgressText = null;
+        analysisBatchCurrent = null;
+        analysisBatchTotal = null;
+        testLogBatchProgressText = null;
+        testLogBatchCurrent = null;
+        testLogBatchTotal = null;
       });
 
       // Show error notification
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error: ${e.toString()}'),
+            backgroundColor: Colors.red,
+            duration: const Duration(seconds: 5),
+          ),
+        );
+      }
+    }
+  }
+
+  /// Analyze test logs that are already imported in database.
+  Future<void> _analyzeImportedFilesFromDatabase() async {
+    if ((importedTestLogFilesCount ?? 0) <= 0) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No imported test files found')),
+        );
+      }
+      return;
+    }
+
+    try {
+      setState(() {
+        isAnalyzing = true;
+        errorMessage = null;
+        analysisBatchProgressText = 'Analyzing imported files from database...';
+        analysisBatchCurrent = null;
+        analysisBatchTotal = null;
+        analysisResult = null;
+        selectedIndexCode = null;
+        expandedMismatchIndexCode = null;
+        visibleMismatchFilesCount = mismatchFilesPageSize;
+        showComponentChartOptions = false;
+        isPreparingComponentChart = false;
+        isOpeningMismatchPage = false;
+        preparingComponentCode = null;
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 16));
+
+      final resultJson = await ApiService.analyzeImportedTestLogs();
+      final result = AnalysisResult.fromJson(resultJson);
+
+      setState(() {
+        analysisResult = result;
+        isAnalyzing = false;
+        analysisBatchProgressText = null;
+        analysisBatchCurrent = null;
+        analysisBatchTotal = null;
+      });
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Database analysis complete: ${result.getSummary()}'),
+            duration: const Duration(seconds: 3),
+          ),
+        );
+      }
+    } catch (e) {
+      setState(() {
+        errorMessage = e.toString();
+        isAnalyzing = false;
+        analysisBatchProgressText = null;
+        analysisBatchCurrent = null;
+        analysisBatchTotal = null;
+      });
+
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -354,22 +687,36 @@ class _HomeScreenState extends State<HomeScreen> {
     // Build the whole page.
     // Flutter may call this method many times after setState().
     return Scaffold(
+      drawer: const AppPartDrawer(currentPart: AppPart.part1),
       // App bar at top with title
       appBar: AppBar(
-        title: const Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        toolbarHeight: 84,
+        titleSpacing: 8,
+        title: Row(
           children: [
-            Text('Anomaly Filter'),
-            SizedBox(height: 4),
-            Text(
-              'Upload and analyze measurement files',
-              style: TextStyle(fontSize: 12),
+            _buildCipiActiaLogo(),
+            const SizedBox(width: 12),
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text('Anomaly Filter'),
+                  SizedBox(height: 4),
+                  Text(
+                    'Upload and analyze measurement files',
+                    style: TextStyle(fontSize: 12),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
             ),
           ],
         ),
         elevation: 5,
         backgroundColor: Colors.blueAccent,
       ),
+      bottomNavigationBar: _buildBottomProgressBar(),
       // Main scrollable content
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
@@ -413,11 +760,14 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                   secondaryButton: selectedRefFiles.isNotEmpty
                       ? ElevatedButton(
-                          onPressed: isBusy ? null : _uploadReferenceFiles,
+                          onPressed: isBusy
+                              ? null
+                              : _verifyPasswordAndUploadReferenceFiles,
                           style: ElevatedButton.styleFrom(
                             backgroundColor: Colors.green,
                           ),
-                          child: isImportingReferences
+                          child: (isImportingReferences ||
+                                  isVerifyingReferencePassword)
                               ? const SizedBox(
                                   height: 20,
                                   width: 20,
@@ -434,6 +784,76 @@ class _HomeScreenState extends State<HomeScreen> {
                   isMobile: isMobile,
                 );
 
+                final analyzeActions = <Widget>[];
+                if (selectedFiles.isNotEmpty) {
+                  analyzeActions.add(
+                    ElevatedButton(
+                      onPressed: isBusy ? null : _importTestLogFiles,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.blue,
+                      ),
+                      child: isImportingTestLogs
+                          ? const SizedBox(
+                              height: 20,
+                              width: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                valueColor:
+                                    AlwaysStoppedAnimation<Color>(Colors.white),
+                              ),
+                            )
+                          : const Text('Add Files To Database'),
+                    ),
+                  );
+                  analyzeActions.add(const SizedBox(height: 10));
+                  analyzeActions.add(
+                    ElevatedButton(
+                      onPressed: isBusy ? null : _analyzeFiles,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.orange,
+                      ),
+                      child: isAnalyzing
+                          ? const SizedBox(
+                              height: 20,
+                              width: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                valueColor:
+                                    AlwaysStoppedAnimation<Color>(Colors.white),
+                              ),
+                            )
+                          : const Text('Analyze Selected Files'),
+                    ),
+                  );
+                }
+
+                if ((importedTestLogFilesCount ?? 0) > 0) {
+                  if (analyzeActions.isNotEmpty) {
+                    analyzeActions.add(const SizedBox(height: 10));
+                  }
+                  analyzeActions.add(
+                    ElevatedButton(
+                      onPressed:
+                          isBusy ? null : _analyzeImportedFilesFromDatabase,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.green,
+                        foregroundColor: Colors.white,
+                      ),
+                      child: isAnalyzing
+                          ? const SizedBox(
+                              height: 20,
+                              width: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                valueColor:
+                                    AlwaysStoppedAnimation<Color>(Colors.white),
+                              ),
+                            )
+                          : const Text('Analyze Imported Files'),
+                    ),
+                  );
+                }
+
                 final analyzeSection = _buildSection(
                   title: 'Analyze Files',
                   subtitle: 'Select files to compare against reference',
@@ -442,26 +862,13 @@ class _HomeScreenState extends State<HomeScreen> {
                     icon: const Icon(Icons.file_upload),
                     label: const Text('Select Files to Analyze'),
                   ),
-                  secondaryButton: selectedFiles.isNotEmpty
-                      ? ElevatedButton(
-                          onPressed: isBusy ? null : _analyzeFiles,
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.orange,
-                          ),
-                          child: isAnalyzing
-                              ? const SizedBox(
-                                  height: 20,
-                                  width: 20,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    valueColor: AlwaysStoppedAnimation<Color>(
-                                        Colors.white),
-                                  ),
-                                )
-                              : const Text('Analyze Files'),
+                  secondaryButton: analyzeActions.isNotEmpty
+                      ? Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: analyzeActions,
                         )
                       : null,
-                  footer: _buildAnalyzeBatchProgressInfo(),
+                  footer: _buildAnalyzeFooter(),
                   isMobile: isMobile,
                 );
 
@@ -600,6 +1007,63 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Widget _buildTestLogImportInfo() {
+    if (isLoadingTestLogStats) {
+      return Text(
+        'Imported test files: loading...',
+        style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+      );
+    }
+
+    if (importedTestLogFilesCount == null) {
+      return Text(
+        'Imported test files: unavailable.',
+        style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+      );
+    }
+
+    final count = importedTestLogFilesCount!;
+    if (testLogStatsSource != 'database') {
+      return Text(
+        'Imported test files: $count',
+        style: TextStyle(fontSize: 12, color: Colors.orange[800]),
+      );
+    }
+
+    return Text(
+      'Imported test files: $count',
+      style: TextStyle(fontSize: 12, color: Colors.grey[700]),
+    );
+  }
+
+  Widget _buildAnalyzeFooter() {
+    final progress =
+        _buildTestLogBatchProgressInfo() ?? _buildAnalyzeBatchProgressInfo();
+    if (progress == null) {
+      return _buildTestLogImportInfo();
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _buildTestLogImportInfo(),
+        const SizedBox(height: 4),
+        progress,
+      ],
+    );
+  }
+
+  Widget? _buildTestLogBatchProgressInfo() {
+    if (!isImportingTestLogs || testLogBatchProgressText == null) {
+      return null;
+    }
+
+    return Text(
+      testLogBatchProgressText!,
+      style: TextStyle(fontSize: 12, color: Colors.blue[700]),
+    );
+  }
+
   Widget? _buildAnalyzeBatchProgressInfo() {
     // Hide widget when not currently analyzing.
     if (!isAnalyzing || analysisBatchProgressText == null) {
@@ -609,6 +1073,83 @@ class _HomeScreenState extends State<HomeScreen> {
     return Text(
       analysisBatchProgressText!,
       style: TextStyle(fontSize: 12, color: Colors.blue[700]),
+    );
+  }
+
+  double? _batchProgressValue(int? currentBatch, int? totalBatches) {
+    if (currentBatch == null || totalBatches == null || totalBatches <= 0) {
+      return null;
+    }
+    final raw = currentBatch / totalBatches;
+    if (raw.isNaN || !raw.isFinite) return null;
+    return raw.clamp(0.0, 1.0);
+  }
+
+  Widget? _buildBottomProgressBar() {
+    if (!isBusy) return null;
+    if (isVerifyingReferencePassword &&
+        !isImportingReferences &&
+        !isImportingTestLogs &&
+        !isAnalyzing) {
+      return null;
+    }
+
+    final isReferenceImport = isImportingReferences;
+    final isTestLogImport = isImportingTestLogs;
+    final progressText = isReferenceImport
+        ? (referenceBatchProgressText ??
+            'Adding reference files to database...')
+        : isTestLogImport
+            ? (testLogBatchProgressText ?? 'Adding files to database...')
+            : (analysisBatchProgressText ?? 'Analyzing files...');
+    final progressValue = isReferenceImport
+        ? _batchProgressValue(referenceBatchCurrent, referenceBatchTotal)
+        : isTestLogImport
+            ? _batchProgressValue(testLogBatchCurrent, testLogBatchTotal)
+            : _batchProgressValue(analysisBatchCurrent, analysisBatchTotal);
+    final progressPercentText = progressValue == null
+        ? '...'
+        : '${(progressValue * 100).toStringAsFixed(0)}%';
+
+    return Material(
+      elevation: 12,
+      color: Colors.transparent,
+      child: SafeArea(
+        top: false,
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            border: Border(top: BorderSide(color: Color(0xFFE5E7EB))),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      progressText,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    progressPercentText,
+                    style: TextStyle(fontSize: 12, color: Colors.blue[700]),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              LinearProgressIndicator(value: progressValue),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -853,13 +1394,135 @@ class _HomeScreenState extends State<HomeScreen> {
     return MeasurementParsingUtils.extractComponentCodesFromDiffs(diffs);
   }
 
+  String _formatFilterDateTime(DateTime? dateTime) {
+    if (dateTime == null) return 'Any';
+    final dd = dateTime.day.toString().padLeft(2, '0');
+    final mm = dateTime.month.toString().padLeft(2, '0');
+    final yyyy = dateTime.year.toString();
+    final hh = dateTime.hour.toString().padLeft(2, '0');
+    final min = dateTime.minute.toString().padLeft(2, '0');
+    return '$dd/$mm/$yyyy $hh:$min';
+  }
+
+  bool _hasAnyIndexFilter() {
+    return indexFilterFromDateTime != null ||
+        indexFilterToDateTime != null ||
+        indexCodeFilterText.trim().isNotEmpty;
+  }
+
+  bool _matchesIndexCodeFilter(String indexCode) {
+    final needle = indexCodeFilterText.trim().toLowerCase();
+    if (needle.isEmpty) return true;
+    return indexCode.toLowerCase().contains(needle);
+  }
+
+  bool _matchesDateTimeFilter(String fileName) {
+    if (indexFilterFromDateTime == null && indexFilterToDateTime == null) {
+      return true;
+    }
+    final ts = _extractTimestampFromFileName(fileName);
+    if (ts == null) return false;
+    if (indexFilterFromDateTime != null && ts.isBefore(indexFilterFromDateTime!)) {
+      return false;
+    }
+    if (indexFilterToDateTime != null && ts.isAfter(indexFilterToDateTime!)) {
+      return false;
+    }
+    return true;
+  }
+
+  bool _matchesSummaryFilters(AnalyzedFileSummary file) {
+    return _matchesIndexCodeFilter(file.family) &&
+        _matchesDateTimeFilter(file.fileName);
+  }
+
+  bool _matchesAnomalyFilters(AnomalousFile file) {
+    return _matchesIndexCodeFilter(file.family) &&
+        _matchesDateTimeFilter(file.fileName);
+  }
+
+  Future<void> _pickIndexDateTimeFilter({required bool isFrom}) async {
+    final DateTime now = DateTime.now();
+    final DateTime initial = isFrom
+        ? (indexFilterFromDateTime ?? now)
+        : (indexFilterToDateTime ?? indexFilterFromDateTime ?? now);
+
+    final pickedDate = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+    );
+    if (pickedDate == null || !mounted) return;
+
+    final pickedTime = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(initial),
+    );
+    if (pickedTime == null || !mounted) return;
+
+    final base = DateTime(
+      pickedDate.year,
+      pickedDate.month,
+      pickedDate.day,
+      pickedTime.hour,
+      pickedTime.minute,
+    );
+    final selected = isFrom
+        ? base
+        : DateTime(
+            base.year,
+            base.month,
+            base.day,
+            base.hour,
+            base.minute,
+            59,
+            999,
+          );
+
+    setState(() {
+      if (isFrom) {
+        indexFilterFromDateTime = selected;
+        if (indexFilterToDateTime != null &&
+            indexFilterToDateTime!.isBefore(selected)) {
+          indexFilterToDateTime = selected;
+        }
+      } else {
+        indexFilterToDateTime = selected;
+        if (indexFilterFromDateTime != null &&
+            selected.isBefore(indexFilterFromDateTime!)) {
+          indexFilterFromDateTime = selected;
+        }
+      }
+      selectedIndexCode = null;
+      expandedMismatchIndexCode = null;
+      showComponentChartOptions = false;
+      visibleMismatchFilesCount = mismatchFilesPageSize;
+    });
+  }
+
+  void _clearIndexFilters() {
+    setState(() {
+      indexFilterFromDateTime = null;
+      indexFilterToDateTime = null;
+      indexCodeFilterText = '';
+      indexCodeFilterController.clear();
+      selectedIndexCode = null;
+      expandedMismatchIndexCode = null;
+      showComponentChartOptions = false;
+      visibleMismatchFilesCount = mismatchFilesPageSize;
+    });
+  }
+
   Widget _buildAnomaliesSection(AnalysisResult result) {
     final passSummaries = result.analyzedFiles
         .where((file) => _isPassFileName(file.fileName))
         .toList();
+    final filteredPassSummaries =
+        passSummaries.where(_matchesSummaryFilters).toList();
 
     final indexMap = <String, Map<String, dynamic>>{};
-    for (final file in passSummaries) {
+    for (final file in filteredPassSummaries) {
       final index = file.family;
       final current = indexMap[index] ??
           {
@@ -901,12 +1564,15 @@ class _HomeScreenState extends State<HomeScreen> {
       }
     }
 
+    final filteredPassAnomalies = result.filesWithRefDifferences
+        .where((file) =>
+            _isPassFileName(file.fileName) && _matchesAnomalyFilters(file))
+        .toList();
+
     final expandedIndexAnomalies = expandedMismatchIndexCode == null
         ? <AnomalousFile>[]
-        : result.filesWithRefDifferences
-            .where((file) =>
-                _isPassFileName(file.fileName) &&
-                file.family == expandedMismatchIndexCode)
+        : filteredPassAnomalies
+            .where((file) => file.family == expandedMismatchIndexCode)
             .toList();
     final expandedIndexComponents =
         showComponentChartOptions && expandedMismatchIndexCode != null
@@ -915,10 +1581,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
     final selectedIndexAnomalies = selectedIndexCode == null
         ? <AnomalousFile>[]
-        : result.filesWithRefDifferences
-            .where((file) =>
-                _isPassFileName(file.fileName) &&
-                file.family == selectedIndexCode)
+        : filteredPassAnomalies
+            .where((file) => file.family == selectedIndexCode)
             .toList();
     final visibleSelectedIndexAnomalies =
         selectedIndexAnomalies.take(visibleMismatchFilesCount).toList();
@@ -943,65 +1607,186 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: indexStats.map((item) {
-                      final index = item['index'] as String;
-                      final passFiles = item['passFileCount'] as int;
-                      final passMismatchCount =
-                          item['passMismatchCount'] as int;
-                      final hasReferenceForFamily =
-                          item['hasReferenceForFamily'] as bool;
-                      final hasMismatch =
-                          hasReferenceForFamily && passMismatchCount > 0;
-                      final isActionExpanded =
-                          expandedMismatchIndexCode == index;
-                      final isSelected = selectedIndexCode == index;
-                      final MaterialColor baseColor = !hasReferenceForFamily
-                          ? Colors.orange
-                          : (passMismatchCount > 0 ? Colors.red : Colors.green);
-                      final String suffixLabel = !hasReferenceForFamily
-                          ? 'no reference'
-                          : (passMismatchCount > 0
-                              ? '$passMismatchCount mismatches'
-                              : 'no mismatches');
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final compact = constraints.maxWidth < 900;
 
-                      return ElevatedButton(
-                        onPressed: () {
-                          setState(() {
-                            if (hasMismatch) {
-                              if (isActionExpanded) {
+                      final dateTimeFilter = Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Filtre date/heure',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              OutlinedButton.icon(
+                                onPressed: () =>
+                                    _pickIndexDateTimeFilter(isFrom: true),
+                                icon: const Icon(Icons.schedule),
+                                label: Text(
+                                  'Du: ${_formatFilterDateTime(indexFilterFromDateTime)}',
+                                ),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: () =>
+                                    _pickIndexDateTimeFilter(isFrom: false),
+                                icon: const Icon(Icons.schedule_send),
+                                label: Text(
+                                  'Au: ${_formatFilterDateTime(indexFilterToDateTime)}',
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      );
+
+                      final codeFilter = Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Filtre code index',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          TextField(
+                            controller: indexCodeFilterController,
+                            onChanged: (value) {
+                              setState(() {
+                                indexCodeFilterText = value;
+                                selectedIndexCode = null;
                                 expandedMismatchIndexCode = null;
                                 showComponentChartOptions = false;
+                                visibleMismatchFilesCount =
+                                    mismatchFilesPageSize;
+                              });
+                            },
+                            decoration: const InputDecoration(
+                              hintText: 'Saisir le code index...',
+                              prefixIcon: Icon(Icons.search),
+                              isDense: true,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ],
+                      );
+
+                      if (compact) {
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            dateTimeFilter,
+                            const SizedBox(height: 10),
+                            codeFilter,
+                          ],
+                        );
+                      }
+
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(flex: 3, child: dateTimeFilter),
+                          const SizedBox(width: 12),
+                          Expanded(flex: 2, child: codeFilter),
+                        ],
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  if (_hasAnyIndexFilter())
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        onPressed: _clearIndexFilters,
+                        icon: const Icon(Icons.clear),
+                        label: const Text('Effacer les filtres'),
+                      ),
+                    ),
+                  if (filteredPassSummaries.length != passSummaries.length)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Text(
+                        '${filteredPassSummaries.length} fichier(s) PASS affiches apres filtre sur ${passSummaries.length}.',
+                        style: TextStyle(fontSize: 12, color: Colors.grey[700]),
+                      ),
+                    ),
+                  if (indexStats.isEmpty)
+                    Text(
+                      'Aucun resultat index ne correspond aux filtres.',
+                      style: TextStyle(fontSize: 12, color: Colors.grey[700]),
+                    )
+                  else
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: indexStats.map((item) {
+                        final index = item['index'] as String;
+                        final passFiles = item['passFileCount'] as int;
+                        final passMismatchCount =
+                            item['passMismatchCount'] as int;
+                        final hasReferenceForFamily =
+                            item['hasReferenceForFamily'] as bool;
+                        final hasMismatch =
+                            hasReferenceForFamily && passMismatchCount > 0;
+                        final isActionExpanded =
+                            expandedMismatchIndexCode == index;
+                        final isSelected = selectedIndexCode == index;
+                        final MaterialColor baseColor = !hasReferenceForFamily
+                            ? Colors.orange
+                            : (passMismatchCount > 0
+                                ? Colors.red
+                                : Colors.green);
+                        final String suffixLabel = !hasReferenceForFamily
+                            ? 'no reference'
+                            : (passMismatchCount > 0
+                                ? '$passMismatchCount mismatches'
+                                : 'no mismatches');
+
+                        return ElevatedButton(
+                          onPressed: () {
+                            setState(() {
+                              if (hasMismatch) {
+                                if (isActionExpanded) {
+                                  expandedMismatchIndexCode = null;
+                                  showComponentChartOptions = false;
+                                } else {
+                                  expandedMismatchIndexCode = index;
+                                  showComponentChartOptions = false;
+                                  selectedIndexCode = null;
+                                  visibleMismatchFilesCount =
+                                      mismatchFilesPageSize;
+                                }
                               } else {
-                                expandedMismatchIndexCode = index;
+                                selectedIndexCode = index;
+                                expandedMismatchIndexCode = null;
                                 showComponentChartOptions = false;
-                                selectedIndexCode = null;
                                 visibleMismatchFilesCount =
                                     mismatchFilesPageSize;
                               }
-                            } else {
-                              selectedIndexCode = index;
-                              expandedMismatchIndexCode = null;
-                              showComponentChartOptions = false;
-                              visibleMismatchFilesCount = mismatchFilesPageSize;
-                            }
-                          });
-                        },
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: (isSelected || isActionExpanded)
-                              ? baseColor.shade700
-                              : baseColor,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 10),
-                        ),
-                        child: Text(
-                            'Index $index - PASS files: $passFiles ($suffixLabel)'),
-                      );
-                    }).toList(),
-                  ),
+                            });
+                          },
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: (isSelected || isActionExpanded)
+                                ? baseColor.shade700
+                                : baseColor,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 10),
+                          ),
+                          child: Text(
+                              'Index $index - PASS files: $passFiles ($suffixLabel)'),
+                        );
+                      }).toList(),
+                    ),
                   if (expandedMismatchIndexCode != null) ...[
                     const SizedBox(height: 12),
                     AnimatedContainer(
@@ -1159,6 +1944,10 @@ class _HomeScreenState extends State<HomeScreen> {
                                     onPressed: isPreparingComponentChart
                                         ? null
                                         : () async {
+                                            final indexCode =
+                                                expandedMismatchIndexCode;
+                                            if (indexCode == null) return;
+
                                             if (mounted) {
                                               setState(() {
                                                 isPreparingComponentChart =
@@ -1218,8 +2007,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                               MaterialPageRoute(
                                                 builder: (_) =>
                                                     ComponentChartScreen(
-                                                  indexCode:
-                                                      expandedMismatchIndexCode!,
+                                                  indexCode: indexCode,
                                                   componentCode: code,
                                                   points: points,
                                                 ),
@@ -1408,6 +2196,18 @@ class _HomeScreenState extends State<HomeScreen> {
       ],
     );
   }
+
+  Widget _buildCipiActiaLogo() {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(4),
+      child: Image.asset(
+        'assets/images/company_logo.jpg',
+        width: 240,
+        height: 44,
+        fit: BoxFit.cover,
+      ),
+    );
+  }
 }
 
 // JUNIOR DEVELOPER NOTES:
@@ -1429,3 +2229,4 @@ class _HomeScreenState extends State<HomeScreen> {
 // 6. Shows loading spinner (isLoading = true)
 // 7. Backend processes files
 // 8. Completion is shown via snackbar and anomaly sections update
+

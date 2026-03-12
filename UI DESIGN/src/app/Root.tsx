@@ -2,6 +2,7 @@ import { Outlet } from "react-router";
 import { Sidebar } from "./components/Sidebar";
 import { Header } from "./components/Header";
 import { useState } from "react";
+import { Toaster } from "./components/ui/sonner";
 
 export function Root() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -15,6 +16,7 @@ export function Root() {
           <Outlet />
         </main>
       </div>
+      <Toaster position="bottom-right" richColors closeButton />
     </div>
   );
 }

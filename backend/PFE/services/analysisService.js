@@ -7,16 +7,20 @@ const MAX_REF_MISMATCH_DETAILS_PER_FILE =
   Number.isFinite(parsedDetailLimit) && parsedDetailLimit > 0
     ? parsedDetailLimit
     : DEFAULT_MAX_REF_MISMATCH_DETAILS_PER_FILE;
+const DEFAULT_MAX_ANOMALY_DETAILS_PER_FILE = 200;
+const parsedAnomalyDetailLimit = Number.parseInt(process.env.MAX_ANOMALY_DETAILS_PER_FILE || '', 10);
+const MAX_ANOMALY_DETAILS_PER_FILE =
+  Number.isFinite(parsedAnomalyDetailLimit) && parsedAnomalyDetailLimit > 0
+    ? parsedAnomalyDetailLimit
+    : DEFAULT_MAX_ANOMALY_DETAILS_PER_FILE;
 
-function analyzeUploadedFile(file, referenceByFamily) {
-  const family = extractFamilyFromFileName(file.originalname);
+function analyzeByLines({ fileName, family: providedFamily, lines, referenceByFamily }) {
+  const family = String(providedFamily || extractFamilyFromFileName(fileName) || '').trim() || 'OTHER';
   const referenceForFamily = referenceByFamily[family] || {};
   const hasReferenceForFamily = Object.keys(referenceForFamily).length > 0;
-  const fileContent = readUploadedFileText(file);
-  const lines = String(fileContent || '').split(/\r?\n/);
 
   const result = {
-    fileName: file.originalname,
+    fileName,
     family,
     hasReferenceForFamily,
     totalLines: 0,
@@ -24,6 +28,7 @@ function analyzeUploadedFile(file, referenceByFamily) {
     anomalyCount: 0,
     refMismatchCount: 0,
     anomalies: [],
+    anomalyDetailsTruncated: 0,
     refMinMaxDifferences: [],
     refMismatchDetailsTruncated: 0,
     codeSummary: {}
@@ -46,7 +51,11 @@ function analyzeUploadedFile(file, referenceByFamily) {
     if (!expectedRanges) {
       result.anomalyCount++;
       result.codeSummary[parsed.code].failed++;
-      result.anomalies.push(`line ${lineIndex + 1}: ${trimmed}`);
+      if (result.anomalies.length < MAX_ANOMALY_DETAILS_PER_FILE) {
+        result.anomalies.push(`line ${lineIndex + 1}: ${trimmed}`);
+      } else {
+        result.anomalyDetailsTruncated++;
+      }
       continue;
     }
 
@@ -79,6 +88,37 @@ function analyzeUploadedFile(file, referenceByFamily) {
   }
 
   return result;
+}
+
+function analyzeUploadedFile(file, referenceByFamily) {
+  const fileContent = readUploadedFileText(file);
+  const lines = String(fileContent || '').split(/\r?\n/);
+  return analyzeByLines({
+    fileName: String(file.originalname || ''),
+    family: extractFamilyFromFileName(file.originalname),
+    lines,
+    referenceByFamily
+  });
+}
+
+function analyzeStoredLogRecord(record, referenceByFamily) {
+  const fileName = String(record?.fileName || '');
+  const family = String(record?.family || extractFamilyFromFileName(fileName) || '').trim() || 'OTHER';
+
+  let lines = [];
+  const rawContent = String(record?.rawContent || '');
+  if (rawContent.trim()) {
+    lines = rawContent.split(/\r?\n/);
+  } else if (Array.isArray(record?.testSteps?.rawLines)) {
+    lines = record.testSteps.rawLines.map((line) => String(line || ''));
+  }
+
+  return analyzeByLines({
+    fileName,
+    family,
+    lines,
+    referenceByFamily
+  });
 }
 
 function buildCodeStatsByFamily(analysis) {
@@ -150,6 +190,7 @@ function buildRefMismatchMapByFamily(analysis) {
 
 module.exports = {
   analyzeUploadedFile,
+  analyzeStoredLogRecord,
   buildCodeStatsByFamily,
   buildFamilyFileStats,
   buildRefMismatchMapByFamily

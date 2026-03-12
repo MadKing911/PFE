@@ -8,7 +8,9 @@
 library;
 
 import 'package:flutter/material.dart';
-import 'screens/home_screen.dart';
+import 'screens/app_part_drawer.dart';
+import 'screens/part1/home_screen.dart';
+import 'screens/part2/part2_screen.dart';
 
 /// Main function - Entry point of the application
 void main() {
@@ -67,8 +69,11 @@ class MyApp extends StatelessWidget {
         ),
       ),
 
-      // Home screen - the first screen shown when app starts
-      home: const HomeScreen(),
+      initialRoute: AppPartDrawer.part1Route,
+      routes: {
+        AppPartDrawer.part1Route: (context) => const HomeScreen(),
+        AppPartDrawer.part2Route: (context) => const Part2Screen(),
+      },
 
       // Debug banner in top-right corner
       // Set to false in production
@@ -81,7 +86,7 @@ class MyApp extends StatelessWidget {
 //
 // MyApp (this file)
 //   ↓
-// HomeScreen (screens/home_screen.dart)
+// HomeScreen (screens/part1/home_screen.dart)
 //   ↓
 // UI Widgets (buttons, cards, lists)
 //   ↓

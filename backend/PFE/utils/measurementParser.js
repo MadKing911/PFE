@@ -72,18 +72,21 @@ function parseMeasurementLine(line) {
 
   const text = String(line).trim();
   const match = text.match(
-    /^([A-Za-z0-9][A-Za-z0-9_-]*)\s*=\s*[^()]*\(\s*([^,()]+)\s*,\s*([^()]+)\s*\)/
+    /^([A-Za-z0-9][A-Za-z0-9_-]*)\s*=\s*(?:([^()]+?)\s*)?\(\s*([^,()]+)\s*,\s*([^()]+)\s*\)/
   );
 
   if (!match) return null;
 
   const code = match[1];
-  const min = parseValueToken(match[2]);
-  const max = parseValueToken(match[3]);
+  const actual = parseValueToken(match[2]);
+  const min = parseValueToken(match[3]);
+  const max = parseValueToken(match[4]);
   if (!min || !max) return null;
 
   return {
     code,
+    actualBase: actual ? actual.base : null,
+    actualDisplay: actual ? actual.display : null,
     minBase: min.base,
     maxBase: max.base,
     minDisplay: min.display,

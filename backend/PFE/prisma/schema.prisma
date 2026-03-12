@@ -25,12 +25,57 @@ model TestRecord {
   sn           String
   testType     String   @default("ICT")
   fileName     String
-  family       String   @unique
+  family       String
   status       String?
   rawContent   String?
   dateCreation DateTime @default(now())
   testSteps    Json     @db.JsonB
 
   @@index([sn])
+  @@index([family])
   @@index([fileName])
+}
+
+model TestLog {
+  id           Int      @id @default(autoincrement())
+  tester       String?
+  operator     Int?
+  mode         String?
+  programName  String?
+  sn           String?
+  testType     String   @default("ICT")
+  fileName     String
+  logCode      String
+  family       String?
+  testDate     DateTime @db.Date
+  uniqueCode   String   @unique
+  status       String?
+  rawContent   String?
+  dateCreation DateTime @default(now())
+  testSteps    Json     @db.JsonB
+  createdAt    DateTime @default(now())
+
+  @@unique([logCode, testDate])
+  @@index([sn])
+  @@index([logCode])
+  @@index([family])
+  @@index([testDate])
+  @@index([fileName])
+}
+
+model User {
+  id           Int      @id @default(autoincrement())
+  username     String   @unique
+  email        String   @unique
+  passwordHash String
+  fullName     String?
+  role         String   @default("USER")
+  department   String   @default("OTHER")
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([role])
+  @@index([department])
+  @@index([isActive])
 }

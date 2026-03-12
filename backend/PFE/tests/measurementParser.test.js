@@ -1,7 +1,8 @@
 const assert = require('assert');
 
 const {
-  extractFamilyFromFileName
+  extractFamilyFromFileName,
+  parseMeasurementLine
 } = require('../utils/measurementParser');
 const { analyzeUploadedFile } = require('../services/analysisService');
 
@@ -81,9 +82,28 @@ function runAnalysisIntegrationSmokeTest() {
   );
 }
 
+function runMeasurementParsingTests() {
+  const withValue = parseMeasurementLine('Q5000_PMOS=2.441204(1.5,2.5)V');
+  assert.ok(withValue, 'Line with actual value should parse');
+  assert.strictEqual(withValue.code, 'Q5000_PMOS');
+  assert.strictEqual(withValue.actualDisplay, '2.441204');
+  assert.strictEqual(withValue.actualBase, 2.441204);
+  assert.strictEqual(withValue.minDisplay, '1.5');
+  assert.strictEqual(withValue.maxDisplay, '2.5');
+
+  const withoutValue = parseMeasurementLine('R10023=(182.699997,223.300003)');
+  assert.ok(withoutValue, 'Line without actual value should parse');
+  assert.strictEqual(withoutValue.code, 'R10023');
+  assert.strictEqual(withoutValue.actualDisplay, null);
+  assert.strictEqual(withoutValue.actualBase, null);
+  assert.strictEqual(withoutValue.minDisplay, '182.699997');
+  assert.strictEqual(withoutValue.maxDisplay, '223.300003');
+}
+
 function main() {
   runExtractionTests();
   runAnalysisIntegrationSmokeTest();
+  runMeasurementParsingTests();
   console.log('measurementParser tests passed');
 }
 

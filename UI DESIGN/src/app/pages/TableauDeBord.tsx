@@ -1,13 +1,15 @@
+import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import {
-  FileText, AlertTriangle, CheckCircle, XCircle, Clock,
-  FolderOpen, Activity, TrendingUp, ArrowRight, Upload, Cpu
+  FileText, AlertTriangle, CheckCircle, XCircle,
+  FolderOpen, Activity, ArrowRight, Upload, Cpu
 } from "lucide-react";
 import { StatCard } from "../components/StatCard";
 import {
   AreaChart, Area, BarChart, Bar,
   XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer
 } from "recharts";
+import { fetchSavedLogs, type SavedLogRecord } from "../lib/api";
 
 const weeklyTests = [
   { jour: "Lun", pass: 142, fail: 18 },
@@ -23,14 +25,6 @@ const failTrend = [
   { sem: "S1", taux: 8.2 }, { sem: "S2", taux: 7.4 }, { sem: "S3", taux: 9.1 },
   { sem: "S4", taux: 6.8 }, { sem: "S5", taux: 5.9 }, { sem: "S6", taux: 7.2 },
   { sem: "S7", taux: 6.1 }, { sem: "S8", taux: 5.3 },
-];
-
-const recentLogs = [
-  { ref: "PCB-2847", testeur: "M. Benali", date: "28/12/2025 14:32", resultat: "PASS", type: "ICT" },
-  { ref: "PCB-2846", testeur: "S. Amrani", date: "28/12/2025 14:18", resultat: "FAIL", type: "FCT" },
-  { ref: "PCB-2845", testeur: "K. Oussama", date: "28/12/2025 13:55", resultat: "FAIL", type: "ICT" },
-  { ref: "PCB-2844", testeur: "M. Benali", date: "28/12/2025 13:40", resultat: "PASS", type: "ICT" },
-  { ref: "PCB-2843", testeur: "H. Rachid", date: "28/12/2025 13:22", resultat: "PASS", type: "FCT" },
 ];
 
 const pendingDiag = [
@@ -59,10 +53,43 @@ const prioriteColor: Record<string, string> = {
   Moyenne: "bg-amber-500/15 text-amber-400 border border-amber-500/30",
 };
 
+function formatDate(dateValue: string) {
+  const date = new Date(dateValue);
+  if (Number.isNaN(date.getTime())) return dateValue;
+
+  return new Intl.DateTimeFormat("fr-FR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit"
+  }).format(date);
+}
+
+function resultClasses(status: string | null) {
+  switch ((status || "").toUpperCase()) {
+    case "PASS":
+      return "bg-green-500/10 text-green-400";
+    case "FAIL":
+      return "bg-red-500/10 text-red-400";
+    case "ABORT":
+      return "bg-amber-500/10 text-amber-400";
+    default:
+      return "bg-slate-500/10 text-slate-300";
+  }
+}
+
 export function TableauDeBord() {
+  const [recentLogs, setRecentLogs] = useState<SavedLogRecord[]>([]);
+
+  useEffect(() => {
+    fetchSavedLogs(5)
+      .then((response) => setRecentLogs(response.logs))
+      .catch(() => setRecentLogs([]));
+  }, []);
+
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
-      {/* KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
           title="Tests aujourd'hui"
@@ -102,7 +129,6 @@ export function TableauDeBord() {
         />
       </div>
 
-      {/* Charts row */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <div className="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-xl p-5">
           <div className="flex items-center justify-between mb-4">
@@ -125,7 +151,7 @@ export function TableauDeBord() {
         </div>
 
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-5">
-          <h2 className="text-white font-semibold mb-1">Évolution taux Fail</h2>
+          <h2 className="text-white font-semibold mb-1">Evolution taux Fail</h2>
           <p className="text-slate-400 mb-4" style={{ fontSize: "0.75rem" }}>8 dernières semaines (%)</p>
           <ResponsiveContainer width="100%" height={220}>
             <AreaChart data={failTrend} margin={{ top: 0, right: 0, left: -25, bottom: 0 }}>
@@ -145,9 +171,7 @@ export function TableauDeBord() {
         </div>
       </div>
 
-      {/* Bottom row */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* Recent logs */}
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-5">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-white font-semibold">Derniers logs importés</h2>
@@ -156,29 +180,31 @@ export function TableauDeBord() {
             </Link>
           </div>
           <div className="space-y-2">
+            {recentLogs.length === 0 && (
+              <div className="py-6 text-slate-500 text-sm">Aucun log enregistré pour le moment.</div>
+            )}
             {recentLogs.map((log) => (
-              <div key={log.ref} className="flex items-center justify-between py-2 border-b border-slate-800 last:border-0">
+              <div key={log.id} className="flex items-center justify-between py-2 border-b border-slate-800 last:border-0">
                 <div className="flex items-center gap-3">
                   <div className="w-8 h-8 rounded-lg bg-slate-800 flex items-center justify-center flex-shrink-0">
                     <Cpu className="w-4 h-4 text-slate-400" />
                   </div>
                   <div>
-                    <p className="text-slate-200 text-sm font-medium">{log.ref}</p>
-                    <p className="text-slate-500" style={{ fontSize: "0.72rem" }}>{log.testeur} · {log.type}</p>
+                    <p className="text-slate-200 text-sm font-medium">{log.logCode}</p>
+                    <p className="text-slate-500" style={{ fontSize: "0.72rem" }}>{log.tester || "—"} · {log.testType}</p>
                   </div>
                 </div>
                 <div className="text-right">
-                  <span className={`text-xs font-bold px-2 py-0.5 rounded ${log.resultat === "PASS" ? "bg-green-500/10 text-green-400" : "bg-red-500/10 text-red-400"}`}>
-                    {log.resultat}
+                  <span className={`text-xs font-bold px-2 py-0.5 rounded ${resultClasses(log.status)}`}>
+                    {(log.status || "UNKNOWN").toUpperCase()}
                   </span>
-                  <p className="text-slate-600 mt-1" style={{ fontSize: "0.65rem" }}>{log.date}</p>
+                  <p className="text-slate-600 mt-1" style={{ fontSize: "0.65rem" }}>{formatDate(log.dateCreation)}</p>
                 </div>
               </div>
             ))}
           </div>
         </div>
 
-        {/* Pending diagnostics */}
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-5">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-white font-semibold">Diagnostics en attente</h2>
@@ -207,7 +233,6 @@ export function TableauDeBord() {
             ))}
           </div>
 
-          {/* Quick actions */}
           <div className="mt-4 pt-4 border-t border-slate-800 grid grid-cols-2 gap-2">
             <Link to="/logs" className="flex items-center justify-center gap-2 p-2.5 bg-blue-600/10 border border-blue-500/20 rounded-lg text-blue-400 hover:bg-blue-600/20 transition-colors text-xs font-medium">
               <Upload className="w-3.5 h-3.5" /> Importer logs

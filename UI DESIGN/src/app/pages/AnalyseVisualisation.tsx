@@ -1,10 +1,12 @@
-import { useState, useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ScatterChart, Scatter, XAxis, YAxis, CartesianGrid,
   Tooltip, ResponsiveContainer, ReferenceLine, Legend,
   LineChart, Line
 } from "recharts";
-import { Download, Filter, ChevronDown, TrendingUp, BarChart2 } from "lucide-react";
+import { Download, Filter, ChevronDown, TrendingUp, BarChart2, Upload, LoaderCircle } from "lucide-react";
+import { toast } from "sonner";
+import { fetchSavedLogs, uploadLogsToDatabase } from "../lib/api";
 
 // Generate mock scatter data for ICT measurements
 function genScatter(count: number, centerX: number, centerY: number, spread: number, pass: boolean) {
@@ -73,10 +75,13 @@ const CustomScatterTooltip = ({ active, payload }: any) => {
 };
 
 export function AnalyseVisualisation() {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [topo, setTopo] = useState("TOPO-A12");
   const [testeur, setTesteur] = useState("Tous");
   const [periode, setPeriode] = useState("30 derniers jours");
   const [view, setView] = useState<"scatter" | "trend">("scatter");
+  const [uploading, setUploading] = useState(false);
+  const [totalLogs, setTotalLogs] = useState(0);
 
   const topoInfo = TOPO_DATA[topo];
   const passData = topoInfo.data.filter(d => d.resultat === "PASS");
@@ -92,8 +97,60 @@ export function AnalyseVisualisation() {
     return { mean: mean.toFixed(3), std: std.toFixed(3), min: min.toFixed(3), max: max.toFixed(3) };
   }, [topo]);
 
+  async function refreshLogCount() {
+    try {
+      const response = await fetchSavedLogs(1, 0);
+      setTotalLogs(response.totalLogs);
+    } catch (_) {
+      setTotalLogs(0);
+    }
+  }
+
+  useEffect(() => {
+    void refreshLogCount();
+  }, []);
+
+  async function handleAnalyseFiles(files: File[]) {
+    if (!files.length) return;
+
+    setUploading(true);
+    const loadingToastId = toast.loading("Import analyse en cours", {
+      description: "Les fichiers sont envoyes a la base de donnees avant analyse.",
+      duration: Infinity,
+    });
+
+    try {
+      const response = await uploadLogsToDatabase(files);
+      await refreshLogCount();
+      toast.success("Import termine", {
+        id: loadingToastId,
+        description: `${response.insertedCount} ajoutes en base${response.skippedCount ? ` • ${response.skippedCount} ignores` : ""}`,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Impossible d'ajouter les logs";
+      toast.error("Import echoue", {
+        id: loadingToastId,
+        description: message,
+      });
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+    }
+  }
+
   return (
     <div className="space-y-5 max-w-7xl mx-auto">
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        accept=".log,.txt,.csv"
+        className="hidden"
+        onChange={(e) => void handleAnalyseFiles(Array.from(e.target.files || []))}
+      />
+
       {/* Controls */}
       <div className="flex items-center justify-between gap-4 flex-wrap bg-slate-900 border border-slate-800 rounded-xl p-4">
         <div className="flex items-center gap-2 flex-wrap">
@@ -116,6 +173,18 @@ export function AnalyseVisualisation() {
           ))}
         </div>
         <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 px-3 py-2 bg-emerald-500/10 border border-emerald-500/20 rounded-lg text-emerald-300 text-sm">
+            <span className="inline-flex h-2 w-2 rounded-full bg-emerald-400" />
+            <span>{totalLogs} logs importes</span>
+          </div>
+          <button
+            onClick={() => fileInputRef.current?.click()}
+            disabled={uploading}
+            className="flex items-center gap-2 px-3 py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-60 disabled:cursor-not-allowed rounded-lg text-white text-sm transition-colors"
+          >
+            {uploading ? <LoaderCircle className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+            {uploading ? "Import en cours..." : "Select files to analyse"}
+          </button>
           {/* View toggle */}
           <div className="flex bg-slate-800 rounded-lg p-0.5 border border-slate-700">
             <button
@@ -135,6 +204,13 @@ export function AnalyseVisualisation() {
             <Download className="w-4 h-4" /> Exporter
           </button>
         </div>
+      </div>
+
+      <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/70 px-4 py-3">
+        <p className="text-slate-400 text-sm">
+          Les fichiers choisis pour l'analyse sont aussi sauvegardes dans la base de donnees.
+        </p>
+        <p className="text-emerald-300 text-sm font-medium">{totalLogs} fichiers actuellement importes</p>
       </div>
 
       {/* Stats band */}
